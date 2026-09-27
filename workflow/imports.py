@@ -103,9 +103,12 @@ def _friendly_error(error: BaseException) -> str:
         return "Não foi possível ler o arquivo armazenado no Blob."
     if "database" in lowered or "postgres" in lowered or "psycopg" in lowered:
         return "Não foi possível gravar o lote no Neon."
-    if text:
+    if isinstance(error, ValueError) and any(text.startswith(prefix) for prefix in (
+        "Fonte ", "Este envio", "A importação", "A planilha", "O conteúdo",
+        "Tabela de retenção inválida",
+    )):
         return text[:500]
-    return "Falha inesperada durante o processamento desta fonte."
+    return "Falha inesperada durante o processamento desta fonte. Consulte os logs pelo identificador do job."
 
 
 def _blob_url_from_path(pathname: str, token: str) -> str:

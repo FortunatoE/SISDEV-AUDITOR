@@ -36,8 +36,12 @@ PROFILE_PERMISSIONS: dict[str, set[str]] = {
     "GESTOR": {
         "view", "export", "import", "reconcile", "manage_mappings",
         "approve_mappings", "treat_pending", "view_audit", "manage_backup",
+        "view_mappings",
     },
-    "AUDITOR": {"view", "export", "suggest_mappings", "treat_pending", "view_audit"},
+    "AUDITOR": {
+        "view", "export", "suggest_mappings", "treat_pending", "view_audit",
+        "view_mappings",
+    },
     "OPERADOR": {"view", "treat_pending"},
     "CONSULTA": {"view", "export"},
 }
@@ -108,6 +112,8 @@ def create_user(
         raise ValueError("Informe um usuário ou e-mail válido.")
     if not text(display_name):
         raise ValueError("Informe o nome do usuário.")
+    if len(text(display_name)) > 200:
+        raise ValueError("O nome do usuário excede o limite permitido.")
     if normalized_profile not in PROFILES:
         raise ValueError("Perfil inválido.")
     password_hash = hash_password(password)
@@ -118,8 +124,12 @@ def create_user(
                VALUES (?,?,?,?,?) RETURNING *""",
             (normalized_email, text(display_name), password_hash, normalized_profile, int(active)),
         ).fetchone()
-        for scope_type, scope_value in scopes:
+        for index, (scope_type, scope_value) in enumerate(scopes):
+            if index >= 200:
+                break
             if key(scope_type) not in {"CENTER", "UNIT", "PROPERTY"} or not text(scope_value):
+                continue
+            if len(text(scope_value)) > 200:
                 continue
             connection.execute(
                 "INSERT INTO user_scopes(user_id,scope_type,scope_value) VALUES (?,?,?) ON CONFLICT(user_id,scope_type,scope_value) DO NOTHING",
@@ -208,7 +218,14 @@ def authenticate(email: str, password: str, ip_address: str = "") -> tuple[dict[
     normalized_email = normalize_email(email)
     connection = connect()
     try:
+        retention_cutoff = _utcnow() - timedelta(days=1)
+        cutoff = retention_cutoff if connection.postgres else retention_cutoff.strftime("%Y-%m-%d %H:%M:%S")
+        # Authentication telemetry is security-sensitive but short-lived. Keep
+        # enough history for rate limiting without allowing unbounded growth.
+        connection.execute("DELETE FROM login_attempts WHERE created_at<?", (cutoff,))
+        connection.execute("DELETE FROM auth_sessions WHERE expires_at<?", (cutoff,))
         if _recent_failures(connection, normalized_email, ip_address) >= 5:
+            connection.commit()
             return None, "Muitas tentativas. Aguarde 15 minutos e tente novamente."
         row = connection.execute(
             "SELECT * FROM app_users WHERE email=? AND deleted_at IS NULL",

@@ -50,6 +50,21 @@ Validação local desta versão: **70 testes automatizados aprovados**, cobrindo
 
 O relatório técnico detalhado da auditoria é mantido como documento interno e não é publicado no repositório público.
 
+### Atualização de segurança — 26 setembro de 2026
+
+Esta atualização está validada localmente e aguarda a aplicação da migração `sql/security_rate_limits.sql` no Neon antes da publicação em produção.
+
+- isolamento operacional reforçado: usuários sem centro autorizado não recebem dados de dashboard, relatórios, exportações ou pendências, mesmo quando possuem apenas escopo de propriedade;
+- proteção contra IDOR ampliada no tratamento de pendências e nas operações que recebem identificadores de registros;
+- mapeamentos de propriedade/CNPJ e centro/URE filtrados pelo escopo do usuário, com permissão verificada também no backend;
+- mensagens de erro sanitizadas: detalhes internos permanecem nos logs e a interface recebe apenas orientações seguras;
+- validação defensiva de planilhas OOXML antes do envio ao Blob e novamente antes do processamento, bloqueando macros, arquivos criptografados, estruturas inválidas e compactações abusivas;
+- rate limit persistente no Neon para upload, processamento, retry, conciliação, exportação, backup, restauração e administração de usuários;
+- cabeçalhos HTTP de segurança, cookies seguros em produção/staging, limpeza do estado local no logout e limites de tamanho para entradas administrativas;
+- limpeza automática de sessões expiradas e tentativas antigas de autenticação.
+
+Validação local desta atualização: **76 testes automatizados aprovados**, validação sintática de Python e JavaScript, verificação do diff e leitura bem-sucedida das planilhas operacionais reais pelo novo validador de arquivos.
+
 ### Atualizações operacionais recentes
 
 | Módulo | Atualização |
@@ -172,6 +187,7 @@ api/index.py                  API Flask e entrada Vercel
 workflow/imports.py           Workflows duráveis de importação e conciliação
 src/auditor/database.py       SQLite local / Neon e schema
 src/auditor/engine.py         parsers, importação em lote e regras de conciliação
+src/auditor/file_validation.py validação defensiva de XLSX/XLS antes do Blob e do processamento
 src/auditor/normalization.py  números, documentos, lotes, unidades e texto
 src/web/                      interface web estática
 sql/import_jobs.sql           migração idempotente do Neon
@@ -258,6 +274,7 @@ sql/security_access.sql
 sql/session_audit_hardening.sql
 sql/regularization_queue.sql
 sql/storage_retention.sql
+sql/security_rate_limits.sql
 ```
 
 Os scripts são idempotentes e podem ser reaplicados em atualizações de schema. Use conexão direta para a migração e a conexão pooled para a aplicação.
@@ -302,6 +319,10 @@ vercel deploy --prod
 - A sessão expira após 30 minutos sem atividade e possui limite absoluto de 8 horas, mesmo com uso contínuo.
 - Arquivos originais são gravados como privados no Blob e suas URLs não são devolvidas nas APIs.
 - Uploads validam extensão, assinatura, ZIP XLSX, presença de macros, tamanho, estrutura, colunas e limites de linhas/colunas.
+- Planilhas OOXML são verificadas antes do armazenamento e novamente no worker, incluindo quantidade de membros, tamanho descompactado, taxa de compressão, criptografia e conteúdo VBA.
+- Operações críticas possuem rate limit persistente no Neon, compartilhado entre instâncias serverless da aplicação.
+- Respostas HTTP aplicam CSP, `X-Content-Type-Options`, `Referrer-Policy` e `Permissions-Policy`.
+- Erros inesperados não expõem mensagens do banco, caminhos internos ou detalhes de infraestrutura ao navegador.
 - CSV e XLSX neutralizam células iniciadas como fórmulas.
 - Segredos e credenciais permanecem exclusivamente no backend e em variáveis de ambiente.
 - Logs de auditoria resolvem o usuário autenticado em `app_users` antes da gravação e não possuem rota comum de exclusão. Uma indisponibilidade secundária do log é registrada tecnicamente, mas não invalida uma exportação já gerada.

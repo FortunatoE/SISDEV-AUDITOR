@@ -36,7 +36,7 @@ def main() -> None:
             security_tables = connection.execute(
                 """SELECT COUNT(*) FROM information_schema.tables
                    WHERE table_schema='public' AND table_name IN
-                   ('app_users','user_scopes','auth_sessions','login_attempts','audit_log','backup_registry')"""
+                   ('app_users','user_scopes','auth_sessions','login_attempts','api_rate_events','audit_log','backup_registry')"""
             ).fetchone()[0]
             user_count = connection.execute("SELECT COUNT(*) FROM app_users").fetchone()[0]
             print(

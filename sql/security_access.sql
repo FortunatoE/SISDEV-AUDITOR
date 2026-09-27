@@ -48,6 +48,14 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS api_rate_events (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES app_users(id),
+  endpoint TEXT NOT NULL,
+  ip_address TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT REFERENCES app_users(id),
@@ -83,5 +91,7 @@ CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id, expi
 CREATE INDEX IF NOT EXISTS auth_sessions_validation_idx
   ON auth_sessions(token_hash, revoked_at, expires_at, last_seen_at);
 CREATE INDEX IF NOT EXISTS login_attempts_identity_idx ON login_attempts(email, ip_address, created_at);
+CREATE INDEX IF NOT EXISTS api_rate_events_user_endpoint_idx
+  ON api_rate_events(user_id, endpoint, created_at);
 CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log(created_at);
 CREATE INDEX IF NOT EXISTS audit_log_user_idx ON audit_log(user_id, created_at);

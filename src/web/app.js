@@ -1793,6 +1793,8 @@ function applyAccess() {
 
 function showLogin(message = '') {
   state.auth = null;
+  state.jobs = {};
+  try { localStorage.removeItem(STORAGE_KEY); } catch { /* armazenamento pode estar bloqueado */ }
   document.body.classList.remove('authenticated');
   $('login-message').textContent = message;
   $('login-password').value = '';

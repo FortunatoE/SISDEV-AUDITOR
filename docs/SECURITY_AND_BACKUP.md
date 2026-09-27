@@ -19,9 +19,15 @@ Após o primeiro acesso e a confirmação de que o administrador existe, remova 
 
 Os perfis são `ADMINISTRADOR`, `GESTOR`, `AUDITOR`, `OPERADOR` e `CONSULTA`. Permissões são verificadas no backend. Usuários não administradores recebem escopos `CENTER`, `UNIT` e/ou `PROPERTY`; consultas fora desses escopos retornam HTTP 403.
 
+Dados operacionais são autorizados por centro. Quando um usuário possui somente escopo de propriedade e o registro não contém vínculo comprovável com essa propriedade, a consulta falha de forma fechada e não exibe nem permite tratar o registro. Mapeamentos de propriedade/CNPJ e CNPJ/centro também são filtrados pelo escopo do usuário.
+
+Operações de maior custo possuem limite persistido por usuário no banco, válido entre múltiplas instâncias serverless. Antes de publicar esta proteção, aplique `sql/security_rate_limits.sql` usando a conexão direta `DATABASE_URL_UNPOOLED`.
+
 ## Blob
 
 Uploads e backups são gravados com `access="private"`. Caminhos e URLs privadas não são devolvidos ao navegador. Somente o worker e os endpoints administrativos autorizados leem os objetos usando `BLOB_READ_WRITE_TOKEN` no servidor.
+
+Planilhas OOXML são validadas antes do armazenamento e novamente no worker. A validação rejeita macros, criptografia, quantidade excessiva de membros, componentes muito grandes, tamanho descompactado excessivo e taxas de compressão compatíveis com ZIP bomb.
 
 ## Backup e restauração
 

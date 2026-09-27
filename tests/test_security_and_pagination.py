@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from api import index as api
 from auditor import database, engine
 from auditor.exporting import csv_bytes
+from auditor.file_validation import validate_ooxml_archive
 from auditor.security import (
     AuditIdentityError,
     create_session,
@@ -712,3 +713,104 @@ def test_return_decision_accepts_multiple_related_movements(secure_client, monke
     )
     assert confirmed.status_code == 200
     assert confirmed.get_json()["decision"]["selected_ids"] == ["20", "21"]
+
+
+def test_property_only_scope_fails_closed_for_operational_data_and_actions(secure_client):
+    create_user(
+        "property@example.com", "Property", "Senha-segura-123", "OPERADOR",
+        scopes=[("PROPERTY", "FAZENDA TESTE")],
+    )
+    connection = database.connect()
+    run_id = connection.execute(
+        "INSERT INTO import_runs(status,summary_json) VALUES ('SUCCESS','{}') RETURNING id"
+    ).fetchone()[0]
+    expected_id = connection.execute(
+        """INSERT INTO expected_movements(run_id,nf,series,direction,center,status)
+           VALUES (?,'900','1','2','2000','PENDENTE') RETURNING id""",
+        (run_id,),
+    ).fetchone()[0]
+    reconciliation_id = connection.execute(
+        """INSERT INTO reconciliations(run_id,expected_id,status,diagnosis,confidence)
+           VALUES (?,?,'NAO_LANCADO','Teste','BAIXA') RETURNING id""",
+        (run_id, expected_id),
+    ).fetchone()[0]
+    connection.commit()
+    connection.close()
+
+    login, csrf = _login(secure_client, "property@example.com", "Senha-segura-123")
+    assert login.status_code == 200
+    assert secure_client.get("/api/dashboard").get_json()["total"] == 0
+    response = secure_client.post(
+        f"/api/pending/{reconciliation_id}/actions",
+        headers={"X-CSRF-Token": csrf},
+        json={"action": "REQUEST_REVIEW", "reason": "Tentativa fora do escopo"},
+    )
+    assert response.status_code == 404
+
+
+def test_mapping_listing_requires_permission_and_filters_sensitive_scopes(secure_client):
+    create_user("operator@example.com", "Operator", "Senha-segura-123", "OPERADOR")
+    login, csrf = _login(secure_client, "operator@example.com", "Senha-segura-123")
+    assert login.status_code == 200
+    assert secure_client.get("/api/mappings").status_code == 403
+    secure_client.post("/api/auth/logout", headers={"X-CSRF-Token": csrf})
+
+    create_user(
+        "auditor@example.com", "Auditor", "Senha-segura-123", "AUDITOR",
+        scopes=[("PROPERTY", "FAZENDA A")],
+    )
+    connection = database.connect()
+    for mapping_type, source, target in (
+        ("material_product", "MAT-1", "PRODUTO 1"),
+        ("property_cnpj", "FAZENDA A", "11111111000111"),
+        ("property_cnpj", "FAZENDA B", "22222222000122"),
+        ("cnpj_center_ure", "11111111000111", "1001"),
+    ):
+        connection.execute(
+            """INSERT INTO reconciliation_mappings(mapping_type,source_value,target_value,status)
+               VALUES (?,?,?,'ACTIVE')""",
+            (mapping_type, source, target),
+        )
+    connection.commit()
+    connection.close()
+
+    login, _csrf = _login(secure_client, "auditor@example.com", "Senha-segura-123")
+    assert login.status_code == 200
+    rows = secure_client.get("/api/mappings").get_json()["rows"]
+    assert {(row["mapping_type"], row["source_value"]) for row in rows} == {
+        ("material_product", "MAT-1"),
+        ("property_cnpj", "FAZENDA A"),
+    }
+
+
+def test_rate_limit_is_persisted_per_user_and_endpoint(secure_client, monkeypatch):
+    create_user("admin-limit@example.com", "Admin", "Senha-segura-123", "ADMINISTRADOR")
+    login, _csrf = _login(secure_client, "admin-limit@example.com", "Senha-segura-123")
+    assert login.status_code == 200
+    monkeypatch.setitem(api.RATE_LIMIT_POLICIES, "list_users", (1, 60))
+    assert secure_client.get("/api/auth/users").status_code == 200
+    limited = secure_client.get("/api/auth/users")
+    assert limited.status_code == 429
+    assert limited.get_json()["code"] == "RATE_LIMITED"
+
+
+def test_ooxml_archive_rejects_extreme_compression_ratio():
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<Types />")
+        archive.writestr("xl/workbook.xml", "<workbook />")
+        archive.writestr("xl/worksheets/sheet1.xml", b"0" * (2 * 1024 * 1024))
+    content.seek(0)
+    assert "compactação" in validate_ooxml_archive(content)
+
+
+def test_unexpected_errors_are_not_exposed_to_api_clients():
+    secret_detail = "password=not-for-clients table=private_table"
+    assert secret_detail not in api._safe_error(RuntimeError(secret_detail))
+
+
+def test_security_headers_are_applied(secure_client):
+    response = secure_client.get("/api/health")
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+    assert response.headers["Referrer-Policy"] == "no-referrer"

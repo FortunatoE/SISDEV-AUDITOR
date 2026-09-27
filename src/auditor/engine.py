@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 import pandas as pd
 
 from .database import ROOT, connect
+from .file_validation import validate_ooxml_path
 from .normalization import document, identifier, key, lot, number, text, unit
 
 
@@ -296,6 +297,9 @@ def _read_source(source, path):
     # Agrotis may name an OOXML workbook ``.xls``. Select the reader from the
     # actual content so the API and asynchronous worker handle it consistently.
     if signature.startswith(b"PK"):
+        archive_error = validate_ooxml_path(path)
+        if archive_error:
+            raise ValueError(archive_error)
         excel_engine = "openpyxl"
     elif signature.startswith(bytes.fromhex("D0CF11E0")):
         excel_engine = "xlrd"

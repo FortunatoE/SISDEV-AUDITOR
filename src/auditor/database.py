@@ -300,6 +300,13 @@ def _security_create_statements(id_type: str, timestamp_type: str) -> list[str]:
             success INTEGER NOT NULL DEFAULT 0,
             created_at {timestamp_type} NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""",
+        f"""CREATE TABLE IF NOT EXISTS api_rate_events (
+            id {id_type} PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES app_users(id),
+            endpoint TEXT NOT NULL,
+            ip_address TEXT,
+            created_at {timestamp_type} NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""",
         f"""CREATE TABLE IF NOT EXISTS audit_log (
             id {id_type} PRIMARY KEY,
             user_id BIGINT REFERENCES app_users(id),
@@ -389,6 +396,7 @@ INDEX_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id, expires_at)",
     "CREATE INDEX IF NOT EXISTS auth_sessions_validation_idx ON auth_sessions(token_hash, revoked_at, expires_at, last_seen_at)",
     "CREATE INDEX IF NOT EXISTS login_attempts_identity_idx ON login_attempts(email, ip_address, created_at)",
+    "CREATE INDEX IF NOT EXISTS api_rate_events_user_endpoint_idx ON api_rate_events(user_id, endpoint, created_at)",
     "CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log(created_at)",
     "CREATE INDEX IF NOT EXISTS audit_log_user_idx ON audit_log(user_id, created_at)",
     "CREATE INDEX IF NOT EXISTS run_archives_status_idx ON run_archives(status, created_at)",

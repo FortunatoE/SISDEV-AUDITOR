@@ -14,8 +14,7 @@ import logging
 import os
 import secrets
 import sys
-import zipfile
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -42,6 +41,8 @@ from auditor.engine import (
     validation_rows,
 )
 from auditor.exporting import csv_bytes, xlsx_bytes
+from auditor.file_validation import validate_ooxml_archive
+from auditor.normalization import key, text
 from auditor.security import (
     PROFILES,
     authenticate,
@@ -84,7 +85,6 @@ EXPORTABLE_PAGES = {
 }
 
 OLE_WORKBOOK_SIGNATURE = bytes.fromhex("D0CF11E0")
-OOXML_REQUIRED_MEMBERS = {"[content_types].xml", "xl/workbook.xml"}
 
 
 def _spreadsheet_upload_error(stream: Any, extension: str) -> str | None:
@@ -106,18 +106,7 @@ def _spreadsheet_upload_error(stream: Any, extension: str) -> str | None:
     if not is_ooxml:
         return None
 
-    try:
-        with zipfile.ZipFile(stream) as archive:
-            members = {name.replace("\\", "/").lower() for name in archive.namelist()}
-            if not OOXML_REQUIRED_MEMBERS.issubset(members):
-                return "O conteúdo enviado não é uma planilha Excel válida."
-            if any(name.endswith("vbaproject.bin") for name in members):
-                return "Planilhas com macros não são permitidas."
-    except zipfile.BadZipFile:
-        return "A planilha Excel está corrompida."
-    finally:
-        stream.seek(0)
-    return None
+    return validate_ooxml_archive(stream)
 
 app = Flask(__name__)
 _configured_secret = os.getenv("SISDEV_SECRET_KEY") or os.getenv("SECRET_KEY")
@@ -130,7 +119,7 @@ app.secret_key = _configured_secret or secrets.token_hex(32)
 app.config.update(
     SESSION_COOKIE_NAME="sisdev_session",
     SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SECURE=bool(os.getenv("VERCEL")),
+    SESSION_COOKIE_SECURE=bool(os.getenv("VERCEL")) or _runtime_environment in {"production", "staging"},
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=8 * 60 * 60,
 )
@@ -160,6 +149,25 @@ ENDPOINT_PERMISSIONS = {
     "archive_import_run": "manage_backup",
     "record_pending_action": "treat_pending",
     "record_regularization_decision": "treat_pending",
+    "list_mappings": "view_mappings",
+}
+
+# Per-user limits are persisted in Postgres so they apply across concurrent
+# Vercel instances. The window is deliberately short and protects costly
+# operations rather than ordinary read navigation.
+RATE_LIMIT_POLICIES = {
+    "upload_data": (8, 60),
+    "start_import_job": (20, 60),
+    "retry_import_job": (10, 60),
+    "reconcile_completed_sources": (5, 60),
+    "export": (30, 60),
+    "create_backup": (5, 300),
+    "test_restore_backup": (10, 300),
+    "restore_backup": (3, 300),
+    "archive_import_run": (5, 300),
+    "create_app_user": (20, 300),
+    "update_app_user": (30, 300),
+    "delete_app_user": (10, 300),
 }
 
 
@@ -375,15 +383,16 @@ def _scoped_filters(values: dict[str, Any]) -> dict[str, Any]:
     requested_center = str(result.get("center") or "").strip()
     if requested_center and requested_center not in centers:
         raise PermissionError("Centro fora do escopo autorizado.")
-    # Escopos do mesmo usuário são alternativas de autorização. A ausência de
-    # um tipo não pode apagar registros já autorizados por outro tipo; somente
-    # usuários sem qualquer escopo permanecem sem acesso a dados operacionais.
+    # Operational rows are directly attributable to a center. Property-only
+    # access must therefore fail closed for these rows; property filtering is
+    # applied separately only where a recipe carries a proven property link.
     if centers:
         result["allowed_centers"] = centers
+    else:
+        result["allowed_centers"] = []
     if properties:
         result["allowed_properties"] = properties
-    if not centers and not properties:
-        result["allowed_centers"] = []
+    else:
         result["allowed_properties"] = []
     result["actor_user_id"] = int(user["id"])
     return result
@@ -414,6 +423,47 @@ def _scope_snapshot(user: dict[str, Any]) -> tuple[int, str | None, str | None]:
         json.dumps(centers, ensure_ascii=False),
         json.dumps(properties, ensure_ascii=False),
     )
+
+
+def _enforce_api_rate_limit(endpoint: str) -> tuple[Any, int, dict[str, str]] | None:
+    policy = RATE_LIMIT_POLICIES.get(endpoint)
+    if policy is None:
+        return None
+    limit, window_seconds = policy
+    now = datetime.now(timezone.utc)
+    window_start = now - timedelta(seconds=window_seconds)
+    retention_start = now - timedelta(days=1)
+    connection = connect()
+    try:
+        start_value = window_start if connection.postgres else window_start.strftime("%Y-%m-%d %H:%M:%S")
+        retention_value = retention_start if connection.postgres else retention_start.strftime("%Y-%m-%d %H:%M:%S")
+        connection.execute("DELETE FROM api_rate_events WHERE created_at<?", (retention_value,))
+        count = int(connection.execute(
+            """SELECT COUNT(*) n FROM api_rate_events
+               WHERE user_id=? AND endpoint=? AND created_at>=?""",
+            (int(_current_user()["id"]), endpoint, start_value),
+        ).fetchone()["n"] or 0)
+        if count >= limit:
+            connection.commit()
+            return (
+                jsonify({
+                    "error": "Muitas solicitações para esta operação. Aguarde e tente novamente.",
+                    "code": "RATE_LIMITED",
+                }),
+                429,
+                {"Retry-After": str(window_seconds)},
+            )
+        connection.execute(
+            "INSERT INTO api_rate_events(user_id,endpoint,ip_address) VALUES (?,?,?)",
+            (int(_current_user()["id"]), endpoint, _client_ip()),
+        )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+    return None
 
 
 @app.before_request
@@ -448,7 +498,24 @@ def enforce_security():
     permission = ENDPOINT_PERMISSIONS.get(request.endpoint or "", "view")
     if not has_permission(user, permission):
         return jsonify({"error": "Você não possui permissão para esta operação.", "code": "FORBIDDEN"}), 403
+    limited = _enforce_api_rate_limit(request.endpoint or "")
+    if limited is not None:
+        return limited
     return None
+
+
+@app.after_request
+def apply_security_headers(response: Any):
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; "
+        "script-src 'self'; connect-src 'self'; object-src 'none'; "
+        "base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+    )
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    return response
 
 
 def _json_value(value: Any) -> Any:
@@ -472,7 +539,12 @@ def _safe_error(error: BaseException) -> str:
         return "Não foi possível acessar o armazenamento de arquivos."
     if "database" in lowered or "postgres" in lowered or "psycopg" in lowered:
         return "Não foi possível acessar o banco Neon."
-    return text[:500] if text else "Falha inesperada na operação."
+    if isinstance(error, ValueError) and any(text.startswith(prefix) for prefix in (
+        "Fonte ", "Formato inválido", "Este envio", "A importação",
+        "Todos os jobs", "Tabela de retenção inválida",
+    )):
+        return text[:500]
+    return "O servidor encontrou um erro ao concluir a operação. Tente novamente."
 
 
 def _job_payload(row: Any, *, include_error: bool = True) -> dict[str, Any]:
@@ -823,9 +895,12 @@ def list_users():
 @app.post("/api/auth/users")
 def create_app_user():
     data = request.get_json(silent=True) or {}
+    raw_scopes = data.get("scopes", []) or []
+    if not isinstance(raw_scopes, list):
+        return jsonify({"error": "Escopos devem ser enviados como uma lista."}), 400
     scopes = [
         (str(item.get("scope_type") or ""), str(item.get("scope_value") or ""))
-        for item in data.get("scopes", []) if isinstance(item, dict)
+        for item in raw_scopes[:200] if isinstance(item, dict)
     ]
     user = create_user(
         str(data.get("email") or ""), str(data.get("display_name") or ""),
@@ -839,6 +914,8 @@ def create_app_user():
 @app.patch("/api/auth/users/<int:user_id>")
 def update_app_user(user_id: int):
     data = request.get_json(silent=True) or {}
+    if "scopes" in data and not isinstance(data.get("scopes"), list):
+        return jsonify({"error": "Escopos devem ser enviados como uma lista."}), 400
     connection = connect()
     try:
         row = connection.execute(
@@ -872,6 +949,8 @@ def update_app_user(user_id: int):
         display_name = str(data.get("display_name", row["display_name"])).strip()
         if not display_name:
             return jsonify({"error": "Informe o nome do usuário."}), 400
+        if len(display_name) > 200:
+            return jsonify({"error": "O nome do usuário excede o limite permitido."}), 400
         password = str(data.get("password") or "")
         password_hash = hash_password(password) if password else row["password_hash"]
         connection.execute(
@@ -886,12 +965,12 @@ def update_app_user(user_id: int):
             )
         if "scopes" in data:
             connection.execute("DELETE FROM user_scopes WHERE user_id=?", (user_id,))
-            for item in data.get("scopes") or []:
+            for item in (data.get("scopes") or [])[:200]:
                 if not isinstance(item, dict):
                     continue
                 scope_type = str(item.get("scope_type") or "").strip().upper()
                 scope_value = str(item.get("scope_value") or "").strip()
-                if scope_type in {"CENTER", "UNIT", "PROPERTY"} and scope_value:
+                if scope_type in {"CENTER", "UNIT", "PROPERTY"} and scope_value and len(scope_value) <= 200:
                     connection.execute(
                         "INSERT INTO user_scopes(user_id,scope_type,scope_value) VALUES (?,?,?) ON CONFLICT(user_id,scope_type,scope_value) DO NOTHING",
                         (user_id, scope_type, scope_value),
@@ -1432,6 +1511,8 @@ def record_regularization_decision(document_id: str):
 @app.post("/api/settings/rt-preference")
 def post_rt_preference():
     value = str((request.get_json(silent=True) or {}).get("preferred_rt", "")).strip()
+    if len(value) > 200:
+        return jsonify({"error": "A preferência de RT excede o limite permitido."}), 400
     old = rt_preference_options().get("preferred_rt")
     set_preferred_rt(value)
     _audit("UPDATE", "SETTINGS", entity_type="SETTING", entity_id="preferred_rt", old_value=old, new_value=value)
@@ -1460,6 +1541,25 @@ def list_mappings():
         ).fetchall()
     finally:
         connection.close()
+    if not _is_admin():
+        actor = _current_user()
+        allowed_properties = {key(value) for value in scope_values(actor, "PROPERTY")}
+        allowed_centers = {
+            text(value)
+            for value in scope_values(actor, "CENTER") + scope_values(actor, "UNIT")
+        }
+        rows = [
+            row for row in rows
+            if row["mapping_type"] not in {"property_cnpj", "cnpj_center_ure"}
+            or (
+                row["mapping_type"] == "property_cnpj"
+                and key(row["source_value"]) in allowed_properties
+            )
+            or (
+                row["mapping_type"] == "cnpj_center_ure"
+                and text(row["target_value"]) in allowed_centers
+            )
+        ]
     return jsonify({"rows": [_row_dict(row) for row in rows], "count": len(rows)})
 
 
@@ -1467,7 +1567,7 @@ def list_mappings():
 def record_pending_action(reconciliation_id: int):
     data = request.get_json(silent=True) or {}
     action = str(data.get("action") or "").strip().upper()
-    reason = str(data.get("reason") or "").strip()
+    reason = str(data.get("reason") or "").strip()[:2000]
     if action not in {"REGISTER_NOTE", "REQUEST_REVIEW", "CONFIRM_REGULARIZED"}:
         return jsonify({"error": "Ação de tratamento inválida."}), 400
     if not reason:
@@ -1527,11 +1627,15 @@ def save_mapping():
         return jsonify({"error": "Tipo de mapeamento inválido."}), 400
     if not source_value or not target_value:
         return jsonify({"error": "Origem e destino são obrigatórios."}), 400
+    if len(source_value) > 500 or len(target_value) > 500:
+        return jsonify({"error": "Origem ou destino excede o limite permitido."}), 400
     if status not in {"ACTIVE", "INACTIVE", "SUGGESTED", "REJECTED"}:
         return jsonify({"error": "Status de mapeamento inválido."}), 400
     if metadata is not None and not isinstance(metadata, (dict, list)):
         return jsonify({"error": "metadata deve ser um objeto ou uma lista."}), 400
     metadata_json = json.dumps(metadata, ensure_ascii=False) if metadata is not None else None
+    if metadata_json and len(metadata_json.encode("utf-8")) > 64 * 1024:
+        return jsonify({"error": "Os metadados excedem o limite permitido."}), 400
     connection = connect()
     try:
         previous = connection.execute(
