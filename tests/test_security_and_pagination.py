@@ -814,3 +814,41 @@ def test_security_headers_are_applied(secure_client):
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
     assert response.headers["Referrer-Policy"] == "no-referrer"
+
+
+def test_audit_log_page_is_paginated_and_sorted_in_sql(secure_client):
+    connection = database.connect()
+    connection.execute(
+        "INSERT INTO import_runs(status,summary_json) VALUES ('SUCCESS','{}')"
+    )
+    connection.commit()
+    connection.close()
+    for index in range(60):
+        record_audit(
+            user=None, action=f"ACAO_{index:02d}", module="TESTE", result="SUCCESS",
+        )
+
+    first = engine.page_records_v2("logs", {"page": "1", "per_page": "25"})
+    assert first["pagination"]["total"] == 60
+    assert first["pagination"]["total_pages"] == 3
+    assert len(first["rows"]) == 25
+    assert first["rows"][0]["acao"] == "ACAO_59"
+
+    last = engine.page_records_v2("logs", {"page": "99", "per_page": "25"})
+    assert last["pagination"]["page"] == 3
+    assert [row["acao"] for row in last["rows"]][-1] == "ACAO_00"
+    assert last["pagination"]["from"] == 51 and last["pagination"]["to"] == 60
+
+    ascending = engine.page_records_v2(
+        "logs", {"per_page": "25", "sort": "acao", "order": "asc"}
+    )
+    assert ascending["rows"][0]["acao"] == "ACAO_00"
+
+    # Unknown sort keys are ignored rather than interpolated into SQL.
+    injected = engine.page_records_v2(
+        "logs", {"per_page": "25", "sort": "id; DROP TABLE audit_log"}
+    )
+    assert injected["rows"][0]["acao"] == "ACAO_59"
+
+    exported = engine.page_records_v2("logs", {"export": "1"})
+    assert len(exported["rows"]) == 60

@@ -290,9 +290,13 @@ O painel **Armazenamento** é exclusivo do administrador. Por padrão, os três 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install pytest ruff
+.\.venv\Scripts\python.exe -m ruff check .
 .\.venv\Scripts\python.exe -m pytest -q
 vercel dev
 ```
+
+A integração contínua (`.github/workflows/ci.yml`) executa `ruff check .` e `pytest -q` em Python 3.12 e 3.13 a cada push e pull request. O ruff está configurado no `pyproject.toml` com regras de alto sinal (`E9`, `F`, `B`).
 
 Abra a URL informada por `vercel dev`. Esse comando é o modo local recomendado para testar API e Workflow juntos.
 

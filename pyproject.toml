@@ -21,3 +21,12 @@ entrypoint = "workflow.imports:wf"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+extend-exclude = ["uv.lock"]
+
+[tool.ruff.lint]
+# Erros de sintaxe, pyflakes e bugbear: regras de alto sinal que apontam
+# defeitos reais sem exigir mudanças de estilo no código existente.
+select = ["E9", "F", "B"]

@@ -3,6 +3,7 @@ import json
 import os
 import re
 from collections import defaultdict
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -385,22 +386,20 @@ def _save_summary(conn, run_id, summary, status=None):
 
 
 def create_import_run():
-    conn = connect()
-    summary = {"sources": {}, "source_details": {}, "warnings": []}
-    run_id = conn.execute(
-        "INSERT INTO import_runs(status,summary_json) VALUES ('RUNNING',?) RETURNING id",
-        (json.dumps(summary, ensure_ascii=False),),
-    ).fetchone()[0]
-    conn.commit()
-    conn.close()
-    return run_id
+    with closing(connect()) as conn:
+        summary = {"sources": {}, "source_details": {}, "warnings": []}
+        run_id = conn.execute(
+            "INSERT INTO import_runs(status,summary_json) VALUES ('RUNNING',?) RETURNING id",
+            (json.dumps(summary, ensure_ascii=False),),
+        ).fetchone()[0]
+        conn.commit()
+        return run_id
 
 
 def latest_open_run():
-    conn = connect()
-    row = conn.execute("SELECT id FROM import_runs WHERE status='RUNNING' ORDER BY id DESC LIMIT 1").fetchone()
-    conn.close()
-    return row[0] if row else None
+    with closing(connect()) as conn:
+        row = conn.execute("SELECT id FROM import_runs WHERE status='RUNNING' ORDER BY id DESC LIMIT 1").fetchone()
+        return row[0] if row else None
 
 
 def _clear_source(conn, run_id, source):
@@ -462,18 +461,18 @@ def import_source(run_id, source, path, batch_size=1000, cursor=0, max_rows=None
     selected = rows[cursor:end]
 
     conn = connect()
-    manufacturer_lots = _mapping_dict(conn, "manufacturer_lot", lot)
-    if cursor == 0:
-        _clear_source(conn, run_id, source)
-        conn.commit()
-
-    existing_rows = {row[0] for row in conn.execute("SELECT row_number FROM source_records WHERE run_id=? AND source=?", (run_id, source))}
-    fingerprints = {row[0] for row in conn.execute("SELECT fingerprint FROM source_records WHERE run_id=? AND source=?", (run_id, source))} if source == "sisdev_movement" else set()
-    batch_size = max(1, int(batch_size or 1000))
-    imported = 0
-    duplicate_rows = 0
-
     try:
+        manufacturer_lots = _mapping_dict(conn, "manufacturer_lot", lot)
+        if cursor == 0:
+            _clear_source(conn, run_id, source)
+            conn.commit()
+
+        existing_rows = {row[0] for row in conn.execute("SELECT row_number FROM source_records WHERE run_id=? AND source=?", (run_id, source))}
+        fingerprints = {row[0] for row in conn.execute("SELECT fingerprint FROM source_records WHERE run_id=? AND source=?", (run_id, source))} if source == "sisdev_movement" else set()
+        batch_size = max(1, int(batch_size or 1000))
+        imported = 0
+        duplicate_rows = 0
+
         for start in range(0, len(selected), batch_size):
             source_chunk = selected[start:start + batch_size]
             new_records = []
@@ -877,37 +876,34 @@ def _source_completion(conn, run_id, summary):
 
 
 def reconcile_run(run_id, require_complete=True):
-    conn = connect()
-    summary = _summary_for_run(conn, run_id)
-    known, completed = _source_completion(conn, run_id, summary)
-    missing = sorted(REQUIRED_SOURCES - known)
-    unfinished = sorted((REQUIRED_SOURCES & known) - completed)
-    if require_complete and (missing or unfinished):
-        conn.close()
-        parts = []
-        if missing:
-            parts.append("fontes ausentes: " + ", ".join(missing))
-        if unfinished:
-            parts.append("fontes incompletas: " + ", ".join(unfinished))
-        raise ValueError("Não é possível conciliar; " + "; ".join(parts) + ".")
-    try:
-        conn.execute("DELETE FROM reconciliations WHERE run_id=?", (run_id,))
-        conn.execute("DELETE FROM audit_issues WHERE run_id=? AND category<>'DUPLICIDADE_EXPORTACAO'", (run_id,))
-        _reconcile(conn, run_id)
-        summary["reconciled_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        summary["expected_rows"] = conn.execute("SELECT COUNT(*) FROM expected_movements WHERE run_id=?", (run_id,)).fetchone()[0]
-        summary["actual_rows"] = conn.execute("SELECT COUNT(*) FROM actual_movements WHERE run_id=?", (run_id,)).fetchone()[0]
-        conn.execute(
-            "UPDATE import_runs SET status='SUCCESS',finished_at=CURRENT_TIMESTAMP,summary_json=? WHERE id=?",
-            (json.dumps(summary, ensure_ascii=False), run_id),
-        )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-    return {"run_id": run_id, **summary}
+    with closing(connect()) as conn:
+        summary = _summary_for_run(conn, run_id)
+        known, completed = _source_completion(conn, run_id, summary)
+        missing = sorted(REQUIRED_SOURCES - known)
+        unfinished = sorted((REQUIRED_SOURCES & known) - completed)
+        if require_complete and (missing or unfinished):
+            parts = []
+            if missing:
+                parts.append("fontes ausentes: " + ", ".join(missing))
+            if unfinished:
+                parts.append("fontes incompletas: " + ", ".join(unfinished))
+            raise ValueError("Não é possível conciliar; " + "; ".join(parts) + ".")
+        try:
+            conn.execute("DELETE FROM reconciliations WHERE run_id=?", (run_id,))
+            conn.execute("DELETE FROM audit_issues WHERE run_id=? AND category<>'DUPLICIDADE_EXPORTACAO'", (run_id,))
+            _reconcile(conn, run_id)
+            summary["reconciled_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+            summary["expected_rows"] = conn.execute("SELECT COUNT(*) FROM expected_movements WHERE run_id=?", (run_id,)).fetchone()[0]
+            summary["actual_rows"] = conn.execute("SELECT COUNT(*) FROM actual_movements WHERE run_id=?", (run_id,)).fetchone()[0]
+            conn.execute(
+                "UPDATE import_runs SET status='SUCCESS',finished_at=CURRENT_TIMESTAMP,summary_json=? WHERE id=?",
+                (json.dumps(summary, ensure_ascii=False), run_id),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return {"run_id": run_id, **summary}
 
 
 def _latest_success(conn):
@@ -1002,6 +998,56 @@ def _paginate_rows(rows, filters):
     }
 
 
+LOG_SORT_COLUMNS = {
+    "id": "id",
+    "usuario": "user_email",
+    "data_hora": "created_at",
+    "acao": "action",
+    "modulo": "module",
+    "entidade": "entity_type",
+    "identificador": "entity_id",
+    "resultado": "result",
+    "justificativa": "justification",
+}
+
+
+def _sql_page(conn, select_sql, count_sql, params, filters, sort_columns, default_order):
+    """Paginate a query in the database, mirroring ``_paginate_rows`` output.
+
+    ``sort_columns`` whitelists the public column names that may be used for
+    ordering and maps them to SQL expressions, so user input never reaches the
+    ORDER BY clause directly.
+    """
+
+    filters = filters or {}
+    total = int(conn.execute(count_sql, params).fetchone()[0] or 0)
+    requested = text(filters.get("sort"))
+    if requested in sort_columns:
+        direction = "DESC" if key(filters.get("order")) == "DESC" else "ASC"
+        order = f"{sort_columns[requested]} {direction}, id DESC"
+    else:
+        order = default_order
+    query = f"{select_sql} ORDER BY {order}"
+    if str(filters.get("export", "")) == "1":
+        rows = [dict(row) for row in conn.execute(query, params)]
+        return rows, {
+            "page": 1, "per_page": total or 50, "total": total,
+            "total_pages": 1 if total else 0, "from": 1 if total else 0, "to": total,
+        }
+    page, per_page = _page_spec(filters)
+    total_pages = (total + per_page - 1) // per_page if total else 0
+    if total_pages and page > total_pages:
+        page = total_pages
+    start = (page - 1) * per_page
+    rows = [dict(row) for row in conn.execute(
+        query + " LIMIT ? OFFSET ?", [*params, per_page, start],
+    )]
+    return rows, {
+        "page": page, "per_page": per_page, "total": total, "total_pages": total_pages,
+        "from": start + 1 if rows else 0, "to": start + len(rows),
+    }
+
+
 def _operational_status(status, diagnosis):
     status_code, diagnosis_code = key(status), key(diagnosis)
     if status_code == "CORRETO":
@@ -1021,65 +1067,63 @@ def _operational_status(status, diagnosis):
 
 def dashboard_v2(filters=None):
     filters = filters or {}
-    conn = connect()
-    run = _latest_success(conn)
-    if not run:
-        conn.close()
-        return {"ready": False}
-    where, params = _filter_sql(filters)
-    doc_query = """WITH linhas AS (
-      SELECT e.nf,e.series,MAX(CASE WHEN r.status='NAO_LANCADO' THEN 4
-        WHEN r.status IN ('PENDENTE_DADOS','PENDENTE_QUANTIDADE') THEN 2
-        WHEN r.status<>'CORRETO' THEN 3 ELSE 1 END) prioridade
-      FROM expected_movements e JOIN reconciliations r ON r.expected_id=e.id WHERE e.run_id=?""" + where + """
-      GROUP BY e.nf,e.series), docs AS (SELECT CASE prioridade WHEN 4 THEN 'NAO_LANCADO'
-        WHEN 3 THEN 'DIVERGENTE' WHEN 2 THEN 'PENDENTE' ELSE 'CORRETO' END status FROM linhas)
-      SELECT status,COUNT(*) n FROM docs GROUP BY status"""
-    statuses = {row["status"]: row["n"] for row in conn.execute(doc_query, [run["id"], *params])}
-    for status_name in ("CORRETO", "PENDENTE", "DIVERGENTE", "NAO_LANCADO"):
-        statuses.setdefault(status_name, 0)
-    rows_query = """SELECT r.status,r.diagnosis,e.nf,e.series,e.doc_date,e.center,e.direction,e.sap_material,
-      e.lot sap_lot,e.manufacturer_lot,e.quantity,a.product sisdev_product,a.lot sisdev_lot,
-      ABS(a.quantity*a.volume) actual_quantity FROM reconciliations r JOIN expected_movements e ON e.id=r.expected_id
-      LEFT JOIN actual_movements a ON a.id=r.actual_id WHERE e.run_id=?""" + where + """
-      AND r.status!='CORRETO' ORDER BY e.doc_date DESC,r.id DESC LIMIT 100"""
-    rows = [dict(row) for row in conn.execute(rows_query, [run["id"], *params])]
-    option_where, option_params = _filter_sql({
-        "allowed_centers": filters.get("allowed_centers")
-    } if filters.get("allowed_centers") is not None else {})
-    options = {
-        "centers": [row[0] for row in conn.execute(
-            "SELECT DISTINCT e.center FROM expected_movements e WHERE e.run_id=? AND e.center<>''" + option_where + " ORDER BY 1",
-            [run["id"], *option_params],
-        )],
-        "directions": [{"value": row[0], "label": "Entrada" if row[0] == "1" else "Saída" if row[0] == "2" else row[0]}
-                       for row in conn.execute(
-                           "SELECT DISTINCT e.direction FROM expected_movements e WHERE e.run_id=?" + option_where + " ORDER BY 1",
-                           [run["id"], *option_params],
-                       )],
-        "range": dict(conn.execute(
-            "SELECT MIN(e.doc_date) min_date,MAX(e.doc_date) max_date FROM expected_movements e WHERE e.run_id=?" + option_where,
-            [run["id"], *option_params],
-        ).fetchone()),
-    }
-    # audit_issues does not carry a center. Do not expose a global issue to a
-    # center-scoped user until the schema can prove ownership of that issue.
-    issues = [] if filters.get("allowed_centers") is not None else [
-        dict(row) for row in conn.execute(
-            "SELECT severity,category,message FROM audit_issues WHERE run_id=? ORDER BY id DESC LIMIT 8",
-            (run["id"],),
-        )
-    ]
-    total = sum(statuses.values())
-    correct = statuses["CORRETO"]
-    launched = total - statuses["NAO_LANCADO"]
-    conn.close()
-    return {
-        "ready": True, "run": dict(run), "total": total, "correct": correct,
-        "efficacy": round(correct / total * 100, 1) if total else 0, "launched": launched,
-        "adherence": round(launched / total * 100, 1) if total else 0, "statuses": statuses,
-        "issues": issues, "pending": rows, "options": options,
-    }
+    with closing(connect()) as conn:
+        run = _latest_success(conn)
+        if not run:
+            return {"ready": False}
+        where, params = _filter_sql(filters)
+        doc_query = """WITH linhas AS (
+          SELECT e.nf,e.series,MAX(CASE WHEN r.status='NAO_LANCADO' THEN 4
+            WHEN r.status IN ('PENDENTE_DADOS','PENDENTE_QUANTIDADE') THEN 2
+            WHEN r.status<>'CORRETO' THEN 3 ELSE 1 END) prioridade
+          FROM expected_movements e JOIN reconciliations r ON r.expected_id=e.id WHERE e.run_id=?""" + where + """
+          GROUP BY e.nf,e.series), docs AS (SELECT CASE prioridade WHEN 4 THEN 'NAO_LANCADO'
+            WHEN 3 THEN 'DIVERGENTE' WHEN 2 THEN 'PENDENTE' ELSE 'CORRETO' END status FROM linhas)
+          SELECT status,COUNT(*) n FROM docs GROUP BY status"""
+        statuses = {row["status"]: row["n"] for row in conn.execute(doc_query, [run["id"], *params])}
+        for status_name in ("CORRETO", "PENDENTE", "DIVERGENTE", "NAO_LANCADO"):
+            statuses.setdefault(status_name, 0)
+        rows_query = """SELECT r.status,r.diagnosis,e.nf,e.series,e.doc_date,e.center,e.direction,e.sap_material,
+          e.lot sap_lot,e.manufacturer_lot,e.quantity,a.product sisdev_product,a.lot sisdev_lot,
+          ABS(a.quantity*a.volume) actual_quantity FROM reconciliations r JOIN expected_movements e ON e.id=r.expected_id
+          LEFT JOIN actual_movements a ON a.id=r.actual_id WHERE e.run_id=?""" + where + """
+          AND r.status!='CORRETO' ORDER BY e.doc_date DESC,r.id DESC LIMIT 100"""
+        rows = [dict(row) for row in conn.execute(rows_query, [run["id"], *params])]
+        option_where, option_params = _filter_sql({
+            "allowed_centers": filters.get("allowed_centers")
+        } if filters.get("allowed_centers") is not None else {})
+        options = {
+            "centers": [row[0] for row in conn.execute(
+                "SELECT DISTINCT e.center FROM expected_movements e WHERE e.run_id=? AND e.center<>''" + option_where + " ORDER BY 1",
+                [run["id"], *option_params],
+            )],
+            "directions": [{"value": row[0], "label": "Entrada" if row[0] == "1" else "Saída" if row[0] == "2" else row[0]}
+                           for row in conn.execute(
+                               "SELECT DISTINCT e.direction FROM expected_movements e WHERE e.run_id=?" + option_where + " ORDER BY 1",
+                               [run["id"], *option_params],
+                           )],
+            "range": dict(conn.execute(
+                "SELECT MIN(e.doc_date) min_date,MAX(e.doc_date) max_date FROM expected_movements e WHERE e.run_id=?" + option_where,
+                [run["id"], *option_params],
+            ).fetchone()),
+        }
+        # audit_issues does not carry a center. Do not expose a global issue to a
+        # center-scoped user until the schema can prove ownership of that issue.
+        issues = [] if filters.get("allowed_centers") is not None else [
+            dict(row) for row in conn.execute(
+                "SELECT severity,category,message FROM audit_issues WHERE run_id=? ORDER BY id DESC LIMIT 8",
+                (run["id"],),
+            )
+        ]
+        total = sum(statuses.values())
+        correct = statuses["CORRETO"]
+        launched = total - statuses["NAO_LANCADO"]
+        return {
+            "ready": True, "run": dict(run), "total": total, "correct": correct,
+            "efficacy": round(correct / total * 100, 1) if total else 0, "launched": launched,
+            "adherence": round(launched / total * 100, 1) if total else 0, "statuses": statuses,
+            "issues": issues, "pending": rows, "options": options,
+        }
 
 
 def dashboard():
@@ -1115,10 +1159,10 @@ def _recipes_for_regularization(conn, run_id, accepted_dates=None):
         raw = json.loads(record["raw_json"])
         normalized = {key(column): value for column, value in raw.items()}
 
-        def recipe_field(*names):
+        def recipe_field(*names, _normalized=normalized):
             for name in names:
-                if key(name) in normalized:
-                    return normalized[key(name)]
+                if key(name) in _normalized:
+                    return _normalized[key(name)]
             return None
 
         recipes.append({
@@ -1155,22 +1199,20 @@ def preferred_rt(conn):
 
 
 def set_preferred_rt(value):
-    conn = connect()
-    conn.execute(
-        "INSERT INTO app_settings(key,value,updated_at) VALUES ('preferred_rt',?,CURRENT_TIMESTAMP) "
-        "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP", (text(value),),
-    )
-    conn.commit()
-    conn.close()
+    with closing(connect()) as conn:
+        conn.execute(
+            "INSERT INTO app_settings(key,value,updated_at) VALUES ('preferred_rt',?,CURRENT_TIMESTAMP) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP", (text(value),),
+        )
+        conn.commit()
 
 
 def rt_preference_options():
-    conn = connect()
-    run = _latest_success(conn)
-    options = sorted({recipe["nome_rt"] for recipe in _recipes_for_regularization(conn, run["id"]) if recipe["nome_rt"]}) if run else []
-    value = preferred_rt(conn)
-    conn.close()
-    return {"preferred_rt": value, "options": options}
+    with closing(connect()) as conn:
+        run = _latest_success(conn)
+        options = sorted({recipe["nome_rt"] for recipe in _recipes_for_regularization(conn, run["id"]) if recipe["nome_rt"]}) if run else []
+        value = preferred_rt(conn)
+        return {"preferred_rt": value, "options": options}
 
 
 def _normalized_dose(value, dosage_type):
@@ -1937,43 +1979,41 @@ def regularization_document_detail(document_key, filters=None):
 
 def regularization_export_rows(filters=None):
     filters = filters or {}
-    conn = connect()
-    run = _latest_success(conn)
-    if not run:
-        conn.close()
-        return []
-    preference = filters.get("preferred_rt") or preferred_rt(conn)
-    rows = _regularization_rows(conn, run["id"], preference, filters)
-    conn.close()
-    columns = {
-        "Data documento": "data_documento", "CNPJ": "cnpj", "Número de nota fiscal eletrônica": "numero_nf",
-        "Séries": "serie", "Produto": "produto", "Lote": "lote", "Quantidade": "quantidade_sap",
-        "Volume da embalagem": "volume_embalagem", "Quantidade de embalagem": "quantidade_embalagens",
-        "Número de receituário": "numero_receita", "ART": "art", "Nome RT": "nome_rt", "Cultura": "cultura",
-        "Diagnóstico": "diagnostico", "Unidade recebimento de embalagem (URE)": "ure",
-        "Dose recomendada": "dose_recomendada", "Área (quantidade do lote/dose)": "area_calculada",
-    }
-    result = []
-    for row in rows:
-        if row.get("direcao") == "Entrada":
-            entry_columns = {
-                "Data documento": "data_documento", "CNPJ": "cnpj",
-                "Número de nota fiscal eletrônica": "numero_nf", "Séries": "serie",
-                "Emitente": "emitente", "Tipo de entrada": "tipo_entrada",
-                "Produto": "produto", "Lote": "lote", "Quantidade": "quantidade_sap",
-                "Volume da embalagem": "volume_embalagem",
-                "Quantidade de embalagem": "quantidade_embalagens",
-            }
-            selected = {name: row.get(source_name) for name, source_name in entry_columns.items()}
-        else:
-            selected = {name: row.get(source_name) for name, source_name in columns.items()}
-        selected["Situação"] = row.get("situacao")
-        selected["Status saldo"] = row.get("status_saldo")
-        selected["Ação recomendada"] = row.get("acao_recomendada")
-        if row.get("data_documento"):
-            selected["Data documento"] = datetime.strptime(row["data_documento"], "%Y-%m-%d").strftime("%d/%m/%Y")
-        result.append(selected)
-    return result
+    with closing(connect()) as conn:
+        run = _latest_success(conn)
+        if not run:
+            return []
+        preference = filters.get("preferred_rt") or preferred_rt(conn)
+        rows = _regularization_rows(conn, run["id"], preference, filters)
+        columns = {
+            "Data documento": "data_documento", "CNPJ": "cnpj", "Número de nota fiscal eletrônica": "numero_nf",
+            "Séries": "serie", "Produto": "produto", "Lote": "lote", "Quantidade": "quantidade_sap",
+            "Volume da embalagem": "volume_embalagem", "Quantidade de embalagem": "quantidade_embalagens",
+            "Número de receituário": "numero_receita", "ART": "art", "Nome RT": "nome_rt", "Cultura": "cultura",
+            "Diagnóstico": "diagnostico", "Unidade recebimento de embalagem (URE)": "ure",
+            "Dose recomendada": "dose_recomendada", "Área (quantidade do lote/dose)": "area_calculada",
+        }
+        result = []
+        for row in rows:
+            if row.get("direcao") == "Entrada":
+                entry_columns = {
+                    "Data documento": "data_documento", "CNPJ": "cnpj",
+                    "Número de nota fiscal eletrônica": "numero_nf", "Séries": "serie",
+                    "Emitente": "emitente", "Tipo de entrada": "tipo_entrada",
+                    "Produto": "produto", "Lote": "lote", "Quantidade": "quantidade_sap",
+                    "Volume da embalagem": "volume_embalagem",
+                    "Quantidade de embalagem": "quantidade_embalagens",
+                }
+                selected = {name: row.get(source_name) for name, source_name in entry_columns.items()}
+            else:
+                selected = {name: row.get(source_name) for name, source_name in columns.items()}
+            selected["Situação"] = row.get("situacao")
+            selected["Status saldo"] = row.get("status_saldo")
+            selected["Ação recomendada"] = row.get("acao_recomendada")
+            if row.get("data_documento"):
+                selected["Data documento"] = datetime.strptime(row["data_documento"], "%Y-%m-%d").strftime("%d/%m/%Y")
+            result.append(selected)
+        return result
 
 
 def _setting_map(conn, setting_key):
@@ -2033,7 +2073,6 @@ def _center_by_cnpj(conn, run_id):
 def _stock_rows(conn, run_id):
     center_map = _center_by_cnpj(conn, run_id)
     product_mappings = _mapping_dict(conn, "material_product")
-    property_cnpj = _property_cnpj_map(conn)
     manufacturer_lots = _mapping_dict(conn, "manufacturer_lot", lot)
     sap = {}
     for record in conn.execute("SELECT raw_json FROM source_records WHERE run_id=? AND source='sap_stock' ORDER BY row_number", (run_id,)):
@@ -2123,53 +2162,51 @@ def lot_trace_options(filters=None, search="", limit=200):
     """Return searchable product/lot pairs from the latest consolidated run."""
 
     filters = filters or {}
-    conn = connect()
-    run = _latest_success(conn)
-    if not run:
-        conn.close()
-        return []
-    run_id = run["id"]
-    requested_center = text(filters.get("center"))
-    allowed_centers = filters.get("allowed_centers")
-    allowed = {text(value) for value in allowed_centers or []}
-    pairs = {}
+    with closing(connect()) as conn:
+        run = _latest_success(conn)
+        if not run:
+            return []
+        run_id = run["id"]
+        requested_center = text(filters.get("center"))
+        allowed_centers = filters.get("allowed_centers")
+        allowed = {text(value) for value in allowed_centers or []}
+        pairs = {}
 
-    for row in conn.execute(
-        """SELECT sap_material product,lot,manufacturer_lot,center
-           FROM expected_movements WHERE run_id=?""",
-        (run_id,),
-    ):
-        center = text(row["center"])
-        if allowed_centers is not None and center not in allowed:
-            continue
-        if requested_center and center != requested_center:
-            continue
-        product_lot = lot(row["manufacturer_lot"] or row["lot"])
-        if text(row["product"]) and product_lot:
-            pairs.setdefault((key(row["product"]), product_lot), (text(row["product"]), product_lot))
+        for row in conn.execute(
+            """SELECT sap_material product,lot,manufacturer_lot,center
+               FROM expected_movements WHERE run_id=?""",
+            (run_id,),
+        ):
+            center = text(row["center"])
+            if allowed_centers is not None and center not in allowed:
+                continue
+            if requested_center and center != requested_center:
+                continue
+            product_lot = lot(row["manufacturer_lot"] or row["lot"])
+            if text(row["product"]) and product_lot:
+                pairs.setdefault((key(row["product"]), product_lot), (text(row["product"]), product_lot))
 
-    center_by_cnpj = _center_by_cnpj(conn, run_id)
-    for row in conn.execute(
-        "SELECT product,lot,cnpj FROM actual_movements WHERE run_id=?",
-        (run_id,),
-    ):
-        center = center_by_cnpj.get(identifier(row["cnpj"]), center_by_cnpj.get("", ""))
-        if allowed_centers is not None and center not in allowed:
-            continue
-        if requested_center and center != requested_center:
-            continue
-        product_lot = lot(row["lot"])
-        if text(row["product"]) and product_lot:
-            pairs.setdefault((key(row["product"]), product_lot), (text(row["product"]), product_lot))
+        center_by_cnpj = _center_by_cnpj(conn, run_id)
+        for row in conn.execute(
+            "SELECT product,lot,cnpj FROM actual_movements WHERE run_id=?",
+            (run_id,),
+        ):
+            center = center_by_cnpj.get(identifier(row["cnpj"]), center_by_cnpj.get("", ""))
+            if allowed_centers is not None and center not in allowed:
+                continue
+            if requested_center and center != requested_center:
+                continue
+            product_lot = lot(row["lot"])
+            if text(row["product"]) and product_lot:
+                pairs.setdefault((key(row["product"]), product_lot), (text(row["product"]), product_lot))
 
-    needle = key(search)
-    options = [
-        {"label": f"{product} & {product_lot}", "product": product, "lot": product_lot}
-        for product, product_lot in pairs.values()
-        if not needle or needle in key(f"{product} {product_lot}")
-    ]
-    conn.close()
-    return sorted(options, key=lambda item: key(item["label"]))[:max(1, min(int(limit or 200), 500))]
+        needle = key(search)
+        options = [
+            {"label": f"{product} & {product_lot}", "product": product, "lot": product_lot}
+            for product, product_lot in pairs.values()
+            if not needle or needle in key(f"{product} {product_lot}")
+        ]
+        return sorted(options, key=lambda item: key(item["label"]))[:max(1, min(int(limit or 200), 500))]
 
 
 def lot_timeline(product, product_lot, filters=None):
@@ -2183,200 +2220,196 @@ def lot_timeline(product, product_lot, filters=None):
     selected_lot = lot(product_lot)
     if not selected_lot:
         raise ValueError("Informe o lote para consultar a rastreabilidade.")
-    conn = connect()
-    run = _latest_success(conn)
-    if not run:
-        conn.close()
-        return {"ready": False, "events": [], "stock": [], "summary": {}}
-    run_id = run["id"]
-    aliases = _trace_product_aliases(conn, product)
-    requested_center = text(filters.get("center"))
-    allowed_centers = filters.get("allowed_centers")
-    allowed = {text(value) for value in allowed_centers or []}
+    with closing(connect()) as conn:
+        run = _latest_success(conn)
+        if not run:
+            return {"ready": False, "events": [], "stock": [], "summary": {}}
+        run_id = run["id"]
+        aliases = _trace_product_aliases(conn, product)
+        requested_center = text(filters.get("center"))
+        allowed_centers = filters.get("allowed_centers")
+        allowed = {text(value) for value in allowed_centers or []}
 
-    def product_matches(value):
-        return not aliases or key(value) in aliases
+        def product_matches(value):
+            return not aliases or key(value) in aliases
 
-    def center_allowed(value):
-        value = text(value)
-        if allowed_centers is not None and value not in allowed:
-            return False
-        return not requested_center or value == requested_center
+        def center_allowed(value):
+            value = text(value)
+            if allowed_centers is not None and value not in allowed:
+                return False
+            return not requested_center or value == requested_center
 
-    expected = []
-    for row in conn.execute("SELECT * FROM expected_movements WHERE run_id=?", (run_id,)):
-        preferred_lot = lot(row["manufacturer_lot"] or row["lot"])
-        if preferred_lot == selected_lot and product_matches(row["sap_material"]) and center_allowed(row["center"]):
-            expected.append(dict(row))
+        expected = []
+        for row in conn.execute("SELECT * FROM expected_movements WHERE run_id=?", (run_id,)):
+            preferred_lot = lot(row["manufacturer_lot"] or row["lot"])
+            if preferred_lot == selected_lot and product_matches(row["sap_material"]) and center_allowed(row["center"]):
+                expected.append(dict(row))
 
-    center_by_cnpj = _center_by_cnpj(conn, run_id)
-    actual = []
-    for row in conn.execute("SELECT * FROM actual_movements WHERE run_id=?", (run_id,)):
-        center = center_by_cnpj.get(identifier(row["cnpj"]), center_by_cnpj.get("", ""))
-        if lot(row["lot"]) == selected_lot and product_matches(row["product"]) and center_allowed(center):
+        center_by_cnpj = _center_by_cnpj(conn, run_id)
+        actual = []
+        for row in conn.execute("SELECT * FROM actual_movements WHERE run_id=?", (run_id,)):
+            center = center_by_cnpj.get(identifier(row["cnpj"]), center_by_cnpj.get("", ""))
+            if lot(row["lot"]) == selected_lot and product_matches(row["product"]) and center_allowed(center):
+                item = dict(row)
+                item["center"] = center
+                actual.append(item)
+
+        expected_ids = {row["id"] for row in expected}
+        actual_ids = {row["id"] for row in actual}
+        reconciliation_by_expected = {}
+        reconciliation_by_actual = {}
+        for row in conn.execute("SELECT * FROM reconciliations WHERE run_id=? ORDER BY id DESC", (run_id,)):
             item = dict(row)
-            item["center"] = center
-            actual.append(item)
+            if row["expected_id"] in expected_ids:
+                reconciliation_by_expected.setdefault(row["expected_id"], item)
+            if row["actual_id"] in actual_ids:
+                reconciliation_by_actual.setdefault(row["actual_id"], item)
 
-    expected_ids = {row["id"] for row in expected}
-    actual_ids = {row["id"] for row in actual}
-    reconciliation_by_expected = {}
-    reconciliation_by_actual = {}
-    for row in conn.execute("SELECT * FROM reconciliations WHERE run_id=? ORDER BY id DESC", (run_id,)):
-        item = dict(row)
-        if row["expected_id"] in expected_ids:
-            reconciliation_by_expected.setdefault(row["expected_id"], item)
-        if row["actual_id"] in actual_ids:
-            reconciliation_by_actual.setdefault(row["actual_id"], item)
-
-    events = []
-    selected_documents = {document(row["nf"]) for row in expected if row.get("nf")}
-    for row in expected:
-        raw_direction = text(row["direction"])
-        direction = raw_direction if raw_direction in {"1", "2"} else _movement_direction(raw_direction)
-        quantity = abs(number(row["quantity"]) or 0)
-        signed = quantity if direction == "1" else -quantity if direction == "2" else 0
-        reconciliation = reconciliation_by_expected.get(row["id"], {})
-        events.append({
-            "date": iso_date(row["doc_date"]), "origin": "SAP", "event_type": "Entrada" if direction == "1" else "Saída" if direction == "2" else "Movimento",
-            "document": row["nf"], "series": row["series"], "center": row["center"],
-            "product": row["sap_material"], "lot": row["manufacturer_lot"] or row["lot"],
-            "quantity": quantity, "signed_quantity": signed, "unit": row["unit"],
-            "status": reconciliation.get("status") or row.get("status"),
-            "details": reconciliation.get("diagnosis") or "Movimento esperado importado do SAP.",
-        })
-    for row in actual:
-        direction = _movement_direction(row["movement_type"])
-        quantity = abs((number(row["quantity"]) or 0) * (number(row["volume"]) or 0))
-        signed = quantity if direction == "1" else -quantity if direction == "2" else 0
-        reconciliation = reconciliation_by_actual.get(row["id"], {})
-        events.append({
-            "date": iso_date(row["movement_date"]), "origin": "SISDEV", "event_type": "Entrada" if direction == "1" else "Saída" if direction == "2" else text(row["movement_type"]) or "Movimento",
-            "document": row["nf"], "series": row["series"], "center": row["center"],
-            "product": row["product"], "lot": row["lot"], "quantity": quantity,
-            "signed_quantity": signed, "unit": row["unit"], "status": reconciliation.get("status") or row.get("status"),
-            "details": reconciliation.get("diagnosis") or "Movimento efetivamente localizado no SISDEV.",
-        })
-
-    allowed_properties = filters.get("allowed_properties")
-    properties = {key(value) for value in allowed_properties or []}
-    for recipe in _recipes_for_regularization(conn, run_id):
-        recipe_lot = lot(recipe.get("lote"))
-        same_document = recipe.get("nota_fiscal") and document(recipe["nota_fiscal"]) in selected_documents
-        if not product_matches(recipe.get("produto") or recipe.get("material")):
-            continue
-        if recipe_lot != selected_lot and not (not recipe_lot and same_document):
-            continue
-        if allowed_properties is not None and key(recipe.get("nome_propriedade")) not in properties:
-            continue
-        events.append({
-            "date": iso_date(recipe.get("data_emissao")), "origin": "AGROTIS", "event_type": "Receita",
-            "document": recipe.get("numero_receita"), "series": "", "center": "",
-            "product": recipe.get("produto"), "lot": recipe_lot or selected_lot,
-            "quantity": recipe.get("quantidade_receita"), "signed_quantity": 0,
-            "unit": recipe.get("unidade_receita"), "status": "INFORMATIVO",
-            "details": f"RT: {recipe.get('nome_rt') or 'Não informado'} · Propriedade: {recipe.get('nome_propriedade') or 'Não informada'}",
-        })
-
-    if expected_ids:
-        placeholders = ",".join("?" for _ in expected_ids)
-        for action in conn.execute(
-            f"""SELECT h.*,e.nf,e.series,e.sap_material,e.manufacturer_lot,e.lot,e.center
-                FROM action_history h JOIN reconciliations r ON r.id=h.reconciliation_id
-                JOIN expected_movements e ON e.id=r.expected_id
-                WHERE e.id IN ({placeholders}) ORDER BY h.created_at""",
-            list(expected_ids),
-        ):
+        events = []
+        selected_documents = {document(row["nf"]) for row in expected if row.get("nf")}
+        for row in expected:
+            raw_direction = text(row["direction"])
+            direction = raw_direction if raw_direction in {"1", "2"} else _movement_direction(raw_direction)
+            quantity = abs(number(row["quantity"]) or 0)
+            signed = quantity if direction == "1" else -quantity if direction == "2" else 0
+            reconciliation = reconciliation_by_expected.get(row["id"], {})
             events.append({
-                "date": iso_date(action["created_at"]), "origin": "AUDITORIA", "event_type": text(action["action"]) or "Tratamento",
-                "document": action["nf"], "series": action["series"], "center": action["center"],
-                "product": action["sap_material"], "lot": action["manufacturer_lot"] or action["lot"],
-                "quantity": None, "signed_quantity": 0, "unit": "", "status": "REGISTRADO",
-                "details": f"{text(action['reason']) or 'Sem justificativa'} · Usuário: {text(action['user_name']) or 'Não informado'}",
+                "date": iso_date(row["doc_date"]), "origin": "SAP", "event_type": "Entrada" if direction == "1" else "Saída" if direction == "2" else "Movimento",
+                "document": row["nf"], "series": row["series"], "center": row["center"],
+                "product": row["sap_material"], "lot": row["manufacturer_lot"] or row["lot"],
+                "quantity": quantity, "signed_quantity": signed, "unit": row["unit"],
+                "status": reconciliation.get("status") or row.get("status"),
+                "details": reconciliation.get("diagnosis") or "Movimento esperado importado do SAP.",
+            })
+        for row in actual:
+            direction = _movement_direction(row["movement_type"])
+            quantity = abs((number(row["quantity"]) or 0) * (number(row["volume"]) or 0))
+            signed = quantity if direction == "1" else -quantity if direction == "2" else 0
+            reconciliation = reconciliation_by_actual.get(row["id"], {})
+            events.append({
+                "date": iso_date(row["movement_date"]), "origin": "SISDEV", "event_type": "Entrada" if direction == "1" else "Saída" if direction == "2" else text(row["movement_type"]) or "Movimento",
+                "document": row["nf"], "series": row["series"], "center": row["center"],
+                "product": row["product"], "lot": row["lot"], "quantity": quantity,
+                "signed_quantity": signed, "unit": row["unit"], "status": reconciliation.get("status") or row.get("status"),
+                "details": reconciliation.get("diagnosis") or "Movimento efetivamente localizado no SISDEV.",
             })
 
-    origin_order = {"SAP": 0, "SISDEV": 1, "AGROTIS": 2, "AUDITORIA": 3}
-    events.sort(key=lambda item: (item["date"] or "9999-12-31", origin_order.get(item["origin"], 9), text(item["document"])))
-    measures = {unit(event.get("unit")) for event in events if unit(event.get("unit"))}
-    default_measure = next(iter(measures)) if len(measures) == 1 else ""
-    sap_balances = defaultdict(float)
-    sisdev_balances = defaultdict(float)
-    for event in events:
-        measure = unit(event.get("unit")) or default_measure
-        if event["origin"] == "SAP":
-            sap_balances[measure] += event["signed_quantity"]
-        elif event["origin"] == "SISDEV":
-            sisdev_balances[measure] += event["signed_quantity"]
-        event["balance_unit"] = measure
-        event["sap_running_balance"] = round(sap_balances[measure], 6)
-        event["sisdev_running_balance"] = round(sisdev_balances[measure], 6)
+        allowed_properties = filters.get("allowed_properties")
+        properties = {key(value) for value in allowed_properties or []}
+        for recipe in _recipes_for_regularization(conn, run_id):
+            recipe_lot = lot(recipe.get("lote"))
+            same_document = recipe.get("nota_fiscal") and document(recipe["nota_fiscal"]) in selected_documents
+            if not product_matches(recipe.get("produto") or recipe.get("material")):
+                continue
+            if recipe_lot != selected_lot and not (not recipe_lot and same_document):
+                continue
+            if allowed_properties is not None and key(recipe.get("nome_propriedade")) not in properties:
+                continue
+            events.append({
+                "date": iso_date(recipe.get("data_emissao")), "origin": "AGROTIS", "event_type": "Receita",
+                "document": recipe.get("numero_receita"), "series": "", "center": "",
+                "product": recipe.get("produto"), "lot": recipe_lot or selected_lot,
+                "quantity": recipe.get("quantidade_receita"), "signed_quantity": 0,
+                "unit": recipe.get("unidade_receita"), "status": "INFORMATIVO",
+                "details": f"RT: {recipe.get('nome_rt') or 'Não informado'} · Propriedade: {recipe.get('nome_propriedade') or 'Não informada'}",
+            })
 
-    stock = [
-        row for row in _stock_rows(conn, run_id)
-        if lot(row.get("lote_fabricante") or row.get("lote")) == selected_lot
-        and product_matches(row.get("material")) and center_allowed(row.get("centro"))
-    ]
-    conn.close()
-    display_product = text(product) or next((event["product"] for event in events if event.get("product")), "")
-    return {
-        "ready": True, "run": dict(run), "product": display_product, "lot": selected_lot,
-        "events": events, "stock": stock,
-        "summary": {
-            "events": len(events), "sap_movements": sum(event["origin"] == "SAP" for event in events),
-            "sisdev_movements": sum(event["origin"] == "SISDEV" for event in events),
-            "recipes": sum(event["origin"] == "AGROTIS" for event in events),
-            "audit_actions": sum(event["origin"] == "AUDITORIA" for event in events),
-        },
-        "balance_note": "Os acumulados representam somente os movimentos importados. O saldo oficial é o exibido no quadro de estoque.",
-    }
+        if expected_ids:
+            placeholders = ",".join("?" for _ in expected_ids)
+            for action in conn.execute(
+                f"""SELECT h.*,e.nf,e.series,e.sap_material,e.manufacturer_lot,e.lot,e.center
+                    FROM action_history h JOIN reconciliations r ON r.id=h.reconciliation_id
+                    JOIN expected_movements e ON e.id=r.expected_id
+                    WHERE e.id IN ({placeholders}) ORDER BY h.created_at""",
+                list(expected_ids),
+            ):
+                events.append({
+                    "date": iso_date(action["created_at"]), "origin": "AUDITORIA", "event_type": text(action["action"]) or "Tratamento",
+                    "document": action["nf"], "series": action["series"], "center": action["center"],
+                    "product": action["sap_material"], "lot": action["manufacturer_lot"] or action["lot"],
+                    "quantity": None, "signed_quantity": 0, "unit": "", "status": "REGISTRADO",
+                    "details": f"{text(action['reason']) or 'Sem justificativa'} · Usuário: {text(action['user_name']) or 'Não informado'}",
+                })
+
+        origin_order = {"SAP": 0, "SISDEV": 1, "AGROTIS": 2, "AUDITORIA": 3}
+        events.sort(key=lambda item: (item["date"] or "9999-12-31", origin_order.get(item["origin"], 9), text(item["document"])))
+        measures = {unit(event.get("unit")) for event in events if unit(event.get("unit"))}
+        default_measure = next(iter(measures)) if len(measures) == 1 else ""
+        sap_balances = defaultdict(float)
+        sisdev_balances = defaultdict(float)
+        for event in events:
+            measure = unit(event.get("unit")) or default_measure
+            if event["origin"] == "SAP":
+                sap_balances[measure] += event["signed_quantity"]
+            elif event["origin"] == "SISDEV":
+                sisdev_balances[measure] += event["signed_quantity"]
+            event["balance_unit"] = measure
+            event["sap_running_balance"] = round(sap_balances[measure], 6)
+            event["sisdev_running_balance"] = round(sisdev_balances[measure], 6)
+
+        stock = [
+            row for row in _stock_rows(conn, run_id)
+            if lot(row.get("lote_fabricante") or row.get("lote")) == selected_lot
+            and product_matches(row.get("material")) and center_allowed(row.get("centro"))
+        ]
+        display_product = text(product) or next((event["product"] for event in events if event.get("product")), "")
+        return {
+            "ready": True, "run": dict(run), "product": display_product, "lot": selected_lot,
+            "events": events, "stock": stock,
+            "summary": {
+                "events": len(events), "sap_movements": sum(event["origin"] == "SAP" for event in events),
+                "sisdev_movements": sum(event["origin"] == "SISDEV" for event in events),
+                "recipes": sum(event["origin"] == "AGROTIS" for event in events),
+                "audit_actions": sum(event["origin"] == "AUDITORIA" for event in events),
+            },
+            "balance_note": "Os acumulados representam somente os movimentos importados. O saldo oficial é o exibido no quadro de estoque.",
+        }
 
 
 def validation_rows(limit=None, filters=None):
-    conn = connect()
-    run = _latest_success(conn)
-    if not run:
-        conn.close()
-        return []
-    where, params = _filter_sql(filters)
-    query = """SELECT e.*,r.status reconciliation_status,a.product sisdev_product,a.movement_date,
-      a.quantity actual_packages,a.volume actual_volume,s.raw_json
-      FROM expected_movements e JOIN reconciliations r ON r.expected_id=e.id
-      JOIN source_records s ON s.id=e.source_record_id LEFT JOIN actual_movements a ON a.id=r.actual_id
-      WHERE e.run_id=?""" + where + " ORDER BY e.doc_date,e.nf,e.id"
-    expected_rows = conn.execute(query, [run["id"], *params]).fetchall()
-    recipes = _recipes_for_regularization(conn, run["id"])
-    recipe_index = _recipe_date_index(recipes)
-    product_mappings = _mapping_dict(conn, "material_product")
-    property_cnpj = _property_cnpj_map(conn)
-    preference = preferred_rt(conn)
-    rows = []
-    for item in expected_rows:
-        data = dict(item)
-        raw = json.loads(data.pop("raw_json"))
-        recipe, _ = _select_recipe(recipe_index, data, preference, product_mappings, property_cnpj) if data["direction"] == "2" else (None, [])
-        dose, dose_type = _normalized_dose(recipe["dose_recomendada"], recipe["tipo_dosagem"]) if recipe else (None, None)
-        rows.append({
-            "Data": data["movement_date"],
-            "Tipo movimento": "Entrada" if data["direction"] == "1" else "Saída" if data["direction"] == "2" else data["direction"],
-            "Centro": data["center"], "Data documento": data["doc_date"], "CNPJ": data["cnpj"],
-            "Carta de Correção": field(raw, "Carta de Correção"), "Nº documento": field(raw, "Nº documento"),
-            "Número de nota fiscal eletrônica": data["nf"], "Séries": data["series"],
-            "Texto breve material": data["sap_material"], "Lote": data["lot"], "Lote Fabricante": data["manufacturer_lot"],
-            "Quantidade": data["quantity"], "Volume da Embalagens": number(field(raw, "Volume da Embalagens")),
-            "Quantidade de Embalagens": number(field(raw, "Quantidade de Embalagens")), "PROD. SISDEV": data["sisdev_product"],
-            "Nome da Propriedade": recipe["nome_propriedade"] if recipe else None,
-            "Número do receituário": recipe["numero_receita"] if recipe else None,
-            "ART": recipe["art"] if recipe else None, "Cultura": recipe["cultura"] if recipe else None,
-            "Diagnóstico": recipe["diagnostico"] if recipe else None, "Área": recipe["area_receita"] if recipe else None,
-            "Dose": _format_dose(dose, dose_type) if recipe else None, "Tipo de Dosagem": dose_type,
-            "Quantidade.1": recipe["quantidade_receita"] if recipe else None, "Nome RT": recipe["nome_rt"] if recipe else None,
-            "URE": data["center"], "Essa nota tem lançamento?": "Sim" if data["reconciliation_status"] == "CORRETO" else "Não",
-            "Status auditoria": data["reconciliation_status"],
-        })
-        if limit and len(rows) >= limit:
-            break
-    conn.close()
-    return rows
+    with closing(connect()) as conn:
+        run = _latest_success(conn)
+        if not run:
+            return []
+        where, params = _filter_sql(filters)
+        query = """SELECT e.*,r.status reconciliation_status,a.product sisdev_product,a.movement_date,
+          a.quantity actual_packages,a.volume actual_volume,s.raw_json
+          FROM expected_movements e JOIN reconciliations r ON r.expected_id=e.id
+          JOIN source_records s ON s.id=e.source_record_id LEFT JOIN actual_movements a ON a.id=r.actual_id
+          WHERE e.run_id=?""" + where + " ORDER BY e.doc_date,e.nf,e.id"
+        expected_rows = conn.execute(query, [run["id"], *params]).fetchall()
+        recipes = _recipes_for_regularization(conn, run["id"])
+        recipe_index = _recipe_date_index(recipes)
+        product_mappings = _mapping_dict(conn, "material_product")
+        property_cnpj = _property_cnpj_map(conn)
+        preference = preferred_rt(conn)
+        rows = []
+        for item in expected_rows:
+            data = dict(item)
+            raw = json.loads(data.pop("raw_json"))
+            recipe, _ = _select_recipe(recipe_index, data, preference, product_mappings, property_cnpj) if data["direction"] == "2" else (None, [])
+            dose, dose_type = _normalized_dose(recipe["dose_recomendada"], recipe["tipo_dosagem"]) if recipe else (None, None)
+            rows.append({
+                "Data": data["movement_date"],
+                "Tipo movimento": "Entrada" if data["direction"] == "1" else "Saída" if data["direction"] == "2" else data["direction"],
+                "Centro": data["center"], "Data documento": data["doc_date"], "CNPJ": data["cnpj"],
+                "Carta de Correção": field(raw, "Carta de Correção"), "Nº documento": field(raw, "Nº documento"),
+                "Número de nota fiscal eletrônica": data["nf"], "Séries": data["series"],
+                "Texto breve material": data["sap_material"], "Lote": data["lot"], "Lote Fabricante": data["manufacturer_lot"],
+                "Quantidade": data["quantity"], "Volume da Embalagens": number(field(raw, "Volume da Embalagens")),
+                "Quantidade de Embalagens": number(field(raw, "Quantidade de Embalagens")), "PROD. SISDEV": data["sisdev_product"],
+                "Nome da Propriedade": recipe["nome_propriedade"] if recipe else None,
+                "Número do receituário": recipe["numero_receita"] if recipe else None,
+                "ART": recipe["art"] if recipe else None, "Cultura": recipe["cultura"] if recipe else None,
+                "Diagnóstico": recipe["diagnostico"] if recipe else None, "Área": recipe["area_receita"] if recipe else None,
+                "Dose": _format_dose(dose, dose_type) if recipe else None, "Tipo de Dosagem": dose_type,
+                "Quantidade.1": recipe["quantidade_receita"] if recipe else None, "Nome RT": recipe["nome_rt"] if recipe else None,
+                "URE": data["center"], "Essa nota tem lançamento?": "Sim" if data["reconciliation_status"] == "CORRETO" else "Não",
+                "Status auditoria": data["reconciliation_status"],
+            })
+            if limit and len(rows) >= limit:
+                break
+        return rows
 
 
 def _recipe_page_rows(conn, run_id):
@@ -2413,223 +2446,232 @@ def page_records_v2(page, filters=None):
     filter_options = {}
     if not data.get("ready"):
         return data
-    conn = connect()
-    run_id = data["run"]["id"]
-    expected_where, expected_params = _filter_sql(filters)
-    summary = None
+    with closing(connect()) as conn:
+        run_id = data["run"]["id"]
+        expected_where, expected_params = _filter_sql(filters)
+        summary = None
 
-    if page == "pending":
-        rows = [dict(row) for row in conn.execute(
-            """SELECT r.id reconciliation_id,r.status,r.diagnosis,r.confidence,e.nf,e.series,e.doc_date,e.center,
-            CASE e.direction WHEN '1' THEN 'Entrada' WHEN '2' THEN 'Saída' ELSE e.direction END direcao,
-            e.sap_material,e.lot lote_sap,e.manufacturer_lot lote_fabricante,e.quantity quantidade_sap,e.unit unidade_sap,
-            a.product produto_sisdev,a.lot lote_sisdev,ABS(a.quantity*a.volume) quantidade_sisdev
-            FROM reconciliations r JOIN expected_movements e ON e.id=r.expected_id LEFT JOIN actual_movements a ON a.id=r.actual_id
-            WHERE r.run_id=?""" + expected_where + " ORDER BY e.doc_date DESC,r.id DESC",
-            [run_id, *expected_params],
-        )]
-        for row in rows:
-            original = row["status"]
-            operational = _operational_status(original, row.get("diagnosis"))
-            row["status_original"] = original
-            row["status"] = operational
-            row["situacao_descricao"] = SITUATION_DESCRIPTIONS.get(operational, operational)
-            row["acao_recomendada"] = RECOMMENDED_ACTIONS.get(operational, "Revisar a conciliação.")
-            row["classificacao_automacao"] = (
-                "CANDIDATO_AUTOMACAO"
-                if operational == "REGULARIZADO" and key(row.get("confidence")) == "ALTA"
-                else "REVISAO_HUMANA"
-            )
-        requested_status = key(filters.get("status"))
-        detailed_statuses = {
-            "SEM_RECEITA", "RECEITAS_MULTIPLAS", "SEM_SALDO", "SALDO_PARCIAL",
-            "MATERIAL_NAO_MAPEADO", "LOTE_NAO_MAPEADO",
-        }
-        if requested_status in detailed_statuses:
-            detail_filters = dict(filters)
-            detail_filters["status"] = ""
-            detailed = _regularization_rows(
-                conn, run_id, filters.get("preferred_rt") or preferred_rt(conn), detail_filters
-            )
-            situations = {
-                (
-                    item.get("numero_nf"), item.get("serie"), key(item.get("produto")),
-                    lot(item.get("lote")),
-                ): item.get("situacao")
-                for item in detailed
-            }
-            for row in rows:
-                situation = situations.get((
-                    row.get("nf"), row.get("series"), key(row.get("sap_material")),
-                    lot(row.get("lote_fabricante") or row.get("lote_sap")),
-                ))
-                if situation:
-                    row["status"] = situation
-                    row["situacao_descricao"] = SITUATION_DESCRIPTIONS.get(situation, situation)
-                    row["acao_recomendada"] = RECOMMENDED_ACTIONS.get(situation, "Revisar a conciliação.")
-        if requested_status and requested_status != "TODOS":
-            rows = [row for row in rows if key(row.get("status")) == requested_status]
-    elif page == "regularization":
-        rows = _regularization_queue_rows(conn, run_id, filters.get("preferred_rt") or preferred_rt(conn), filters)
-        filter_options["product_lots"] = _regularization_lot_options(conn, run_id, filters)
-        summary = {
-            "total": len(rows), "entries": sum(row["direcao"] == "Entrada" for row in rows),
-            "exits": sum(row["direcao"] == "Saída" for row in rows),
-            "recipes_suggested": sum(row["situacao"] == "RECEITAS_MULTIPLAS" for row in rows),
-        }
-        pagination_filters = dict(filters)
-        sort_map = {
-            "prioridade": "prioridade_peso", "data": "data_documento",
-            "nf": "numero_nfe", "status": "situacao",
-            "compatibilidade": "compatibilidade", "centro": "centro",
-        }
-        requested_sort = text(filters.get("sort"))
-        if requested_sort:
-            pagination_filters["sort"] = sort_map.get(requested_sort, requested_sort)
-        else:
-            pagination_filters.update({"sort": "prioridade_peso", "order": "desc"})
-    elif page == "recipes":
-        rows = _recipe_page_rows(conn, run_id)
-        rows = [row for row in rows if _date_in_filters(row["data_emissao"], filters)]
-        if filters.get("preferred_rt"):
-            rows = [row for row in rows if key(row["emitido_por"]) == key(filters["preferred_rt"])]
-        if filters.get("allowed_properties") is not None:
-            allowed = {key(value) for value in filters.get("allowed_properties") or []}
-            rows = [row for row in rows if key(row.get("nome_propriedade")) in allowed] if allowed else []
-    elif page == "stocks":
-        rows = _stock_rows(conn, run_id)
-        if filters.get("allowed_centers") is not None:
-            allowed = {text(value) for value in filters.get("allowed_centers") or []}
-            rows = [row for row in rows if text(row.get("centro")) in allowed]
-        if filters.get("center"):
-            rows = [row for row in rows if key(row["centro"]) == key(filters["center"])]
-    elif page == "reports":
-        conn.close()
-        rows = validation_rows(filters=filters)
-        rows, pagination = _paginate_rows(rows, filters)
-        return {"page": page, "rows": rows, "summary": None, "pagination": pagination}
-    elif page == "invoices":
-        rows = [dict(row) for row in conn.execute(
-            """SELECT e.nf,e.series,e.doc_date,e.center,CASE e.direction WHEN '1' THEN 'Entrada' WHEN '2' THEN 'Saída' ELSE e.direction END direcao,
-            COUNT(*) linhas,SUM(e.quantity) quantidade_sap FROM expected_movements e WHERE e.run_id=?""" + expected_where +
-            " GROUP BY e.nf,e.series,e.doc_date,e.center,e.direction ORDER BY e.doc_date DESC", [run_id, *expected_params],
-        )]
-        for row in rows:
-            row["quantidade_sap"] = round(row["quantidade_sap"] or 0, 3)
-    elif page == "movements":
-        rows = [dict(row) for row in conn.execute(
-            """SELECT nf,series,CASE lower(movement_type) WHEN 'entrada' THEN 'Entrada' WHEN 'saida' THEN 'Saída' ELSE movement_type END direcao,
-            movement_date,product,lot,quantity embalagens,volume volume_embalagem,ABS(quantity*volume) quantidade_total,unit,status,cnpj
-            FROM actual_movements WHERE run_id=? ORDER BY movement_date DESC""", (run_id,),
-        )]
-        center_map = _center_by_cnpj(conn, run_id)
-        for row in rows:
-            direction_code = _movement_direction(row["direcao"])
-            row["direcao"] = "Entrada" if direction_code == "1" else "Saída" if direction_code == "2" else row["direcao"]
-            row["centro"] = center_map.get(identifier(row.get("cnpj")), center_map.get("", ""))
-        if filters.get("allowed_centers") is not None:
-            allowed = {text(value) for value in filters.get("allowed_centers") or []}
-            rows = [row for row in rows if text(row.get("centro")) in allowed]
-        rows = [row for row in rows if _date_in_filters(row["movement_date"], filters)
-                and _direction_in_filter(row["direcao"], filters)]
-    elif page == "analysis":
-        rows = [dict(row) for row in conn.execute(
-            """SELECT r.status,r.diagnosis,r.confidence,COUNT(*) ocorrencias FROM reconciliations r
-            JOIN expected_movements e ON e.id=r.expected_id WHERE r.run_id=?""" + expected_where +
-            " GROUP BY r.status,r.diagnosis,r.confidence ORDER BY ocorrencias DESC",
-            [run_id, *expected_params],
-        )]
-    elif page == "materials":
-        rows = [dict(row) for row in conn.execute(
-            "SELECT e.sap_material material_sap,e.material_key normalizado,COUNT(*) ocorrencias FROM expected_movements e WHERE e.run_id=?" +
-            expected_where + " GROUP BY e.sap_material,e.material_key ORDER BY ocorrencias DESC", [run_id, *expected_params],
-        )]
-    elif page == "lots":
-        rows = [dict(row) for row in conn.execute(
-            "SELECT e.sap_material material,e.lot lote_sap,e.manufacturer_lot lote_fabricante,COUNT(*) ocorrencias FROM expected_movements e WHERE e.run_id=?" +
-            expected_where + " GROUP BY e.sap_material,e.lot,e.manufacturer_lot ORDER BY ocorrencias DESC", [run_id, *expected_params],
-        )]
-    elif page == "units":
-        rows = [dict(row) for row in conn.execute(
-            "SELECT e.center centro,e.cnpj,COUNT(*) ocorrencias FROM expected_movements e WHERE e.run_id=?" + expected_where +
-            " GROUP BY e.center,e.cnpj ORDER BY ocorrencias DESC", [run_id, *expected_params],
-        )]
-    elif page == "movement_types":
-        rows = [dict(row) for row in conn.execute(
-            "SELECT e.direction codigo,CASE e.direction WHEN '1' THEN 'Entrada' WHEN '2' THEN 'Saída' ELSE e.direction END tipo,COUNT(*) ocorrencias FROM expected_movements e WHERE e.run_id=?" +
-            expected_where + " GROUP BY e.direction", [run_id, *expected_params],
-        )]
-    elif page == "units_measure":
-        measures = [dict(row) for row in conn.execute(
-            "SELECT unit,cnpj FROM actual_movements WHERE run_id=?", (run_id,),
-        )]
-        if filters.get("allowed_centers") is not None:
-            allowed = {text(value) for value in filters.get("allowed_centers") or []}
-            center_map = _center_by_cnpj(conn, run_id)
-            measures = [
-                row for row in measures
-                if text(center_map.get(identifier(row.get("cnpj")), center_map.get("", ""))) in allowed
-            ]
-        counts = defaultdict(int)
-        for row in measures:
-            counts[text(row.get("unit"))] += 1
-        rows = [
-            {"unidade": measure, "ocorrencias": count}
-            for measure, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-        ]
-    elif page == "history":
-        if filters.get("allowed_centers") is None:
+        if page == "pending":
             rows = [dict(row) for row in conn.execute(
-                "SELECT source,source_file,COUNT(*) linhas FROM source_records WHERE run_id=? GROUP BY source,source_file ORDER BY source", (run_id,),
-            )]
-        else:
-            rows = [dict(row) for row in conn.execute(
-                """SELECT s.source,s.source_file,COUNT(*) linhas
-                   FROM source_records s
-                   JOIN expected_movements e ON e.source_record_id=s.id
-                   WHERE s.run_id=?""" + expected_where +
-                " GROUP BY s.source,s.source_file ORDER BY s.source",
+                """SELECT r.id reconciliation_id,r.status,r.diagnosis,r.confidence,e.nf,e.series,e.doc_date,e.center,
+                CASE e.direction WHEN '1' THEN 'Entrada' WHEN '2' THEN 'Saída' ELSE e.direction END direcao,
+                e.sap_material,e.lot lote_sap,e.manufacturer_lot lote_fabricante,e.quantity quantidade_sap,e.unit unidade_sap,
+                a.product produto_sisdev,a.lot lote_sisdev,ABS(a.quantity*a.volume) quantidade_sisdev
+                FROM reconciliations r JOIN expected_movements e ON e.id=r.expected_id LEFT JOIN actual_movements a ON a.id=r.actual_id
+                WHERE r.run_id=?""" + expected_where + " ORDER BY e.doc_date DESC,r.id DESC",
                 [run_id, *expected_params],
             )]
-    elif page == "logs":
-        log_where, log_params = "", []
-        if filters.get("actor_user_id") is not None:
-            log_where, log_params = " WHERE user_id=?", [int(filters["actor_user_id"])]
-        rows = [dict(row) for row in conn.execute(
-            """SELECT id,user_email usuario,created_at data_hora,action acao,module modulo,
-               entity_type entidade,entity_id identificador,result resultado,justification justificativa
-               FROM audit_log""" + log_where + " ORDER BY id DESC",
-            log_params,
-        )]
-    elif page == "rules":
-        rows = [
-            {"indicador": "Documento", "valor": "NF + série + produto + direção + data; centro quando disponível"},
-            {"indicador": "Lote", "valor": "Lote fabricante prioritário"},
-            {"indicador": "Quantidade", "valor": "SAP comparado ao valor absoluto de embalagens × volume SISDEV"},
-            {"indicador": "Receita", "valor": "Produto e quantidade, emissão em D ou D-1, preferência de RT"},
-            {"indicador": "Estoque", "valor": "Centro + produto + lote fabricante + unidade"},
-        ]
-        configured = [
-            {"indicador": row["source_value"], "valor": row["target_value"]}
-            for row in conn.execute(
-                "SELECT source_value,target_value FROM reconciliation_mappings "
-                "WHERE mapping_type='reconciliation_rule' AND status='ACTIVE' ORDER BY source_value"
+            for row in rows:
+                original = row["status"]
+                operational = _operational_status(original, row.get("diagnosis"))
+                row["status_original"] = original
+                row["status"] = operational
+                row["situacao_descricao"] = SITUATION_DESCRIPTIONS.get(operational, operational)
+                row["acao_recomendada"] = RECOMMENDED_ACTIONS.get(operational, "Revisar a conciliação.")
+                row["classificacao_automacao"] = (
+                    "CANDIDATO_AUTOMACAO"
+                    if operational == "REGULARIZADO" and key(row.get("confidence")) == "ALTA"
+                    else "REVISAO_HUMANA"
+                )
+            requested_status = key(filters.get("status"))
+            detailed_statuses = {
+                "SEM_RECEITA", "RECEITAS_MULTIPLAS", "SEM_SALDO", "SALDO_PARCIAL",
+                "MATERIAL_NAO_MAPEADO", "LOTE_NAO_MAPEADO",
+            }
+            if requested_status in detailed_statuses:
+                detail_filters = dict(filters)
+                detail_filters["status"] = ""
+                detailed = _regularization_rows(
+                    conn, run_id, filters.get("preferred_rt") or preferred_rt(conn), detail_filters
+                )
+                situations = {
+                    (
+                        item.get("numero_nf"), item.get("serie"), key(item.get("produto")),
+                        lot(item.get("lote")),
+                    ): item.get("situacao")
+                    for item in detailed
+                }
+                for row in rows:
+                    situation = situations.get((
+                        row.get("nf"), row.get("series"), key(row.get("sap_material")),
+                        lot(row.get("lote_fabricante") or row.get("lote_sap")),
+                    ))
+                    if situation:
+                        row["status"] = situation
+                        row["situacao_descricao"] = SITUATION_DESCRIPTIONS.get(situation, situation)
+                        row["acao_recomendada"] = RECOMMENDED_ACTIONS.get(situation, "Revisar a conciliação.")
+            if requested_status and requested_status != "TODOS":
+                rows = [row for row in rows if key(row.get("status")) == requested_status]
+        elif page == "regularization":
+            rows = _regularization_queue_rows(conn, run_id, filters.get("preferred_rt") or preferred_rt(conn), filters)
+            filter_options["product_lots"] = _regularization_lot_options(conn, run_id, filters)
+            summary = {
+                "total": len(rows), "entries": sum(row["direcao"] == "Entrada" for row in rows),
+                "exits": sum(row["direcao"] == "Saída" for row in rows),
+                "recipes_suggested": sum(row["situacao"] == "RECEITAS_MULTIPLAS" for row in rows),
+            }
+            pagination_filters = dict(filters)
+            sort_map = {
+                "prioridade": "prioridade_peso", "data": "data_documento",
+                "nf": "numero_nfe", "status": "situacao",
+                "compatibilidade": "compatibilidade", "centro": "centro",
+            }
+            requested_sort = text(filters.get("sort"))
+            if requested_sort:
+                pagination_filters["sort"] = sort_map.get(requested_sort, requested_sort)
+            else:
+                pagination_filters.update({"sort": "prioridade_peso", "order": "desc"})
+        elif page == "recipes":
+            rows = _recipe_page_rows(conn, run_id)
+            rows = [row for row in rows if _date_in_filters(row["data_emissao"], filters)]
+            if filters.get("preferred_rt"):
+                rows = [row for row in rows if key(row["emitido_por"]) == key(filters["preferred_rt"])]
+            if filters.get("allowed_properties") is not None:
+                allowed = {key(value) for value in filters.get("allowed_properties") or []}
+                rows = [row for row in rows if key(row.get("nome_propriedade")) in allowed] if allowed else []
+        elif page == "stocks":
+            rows = _stock_rows(conn, run_id)
+            if filters.get("allowed_centers") is not None:
+                allowed = {text(value) for value in filters.get("allowed_centers") or []}
+                rows = [row for row in rows if text(row.get("centro")) in allowed]
+            if filters.get("center"):
+                rows = [row for row in rows if key(row["centro"]) == key(filters["center"])]
+        elif page == "reports":
+            rows = validation_rows(filters=filters)
+            rows, pagination = _paginate_rows(rows, filters)
+            return {"page": page, "rows": rows, "summary": None, "pagination": pagination}
+        elif page == "invoices":
+            rows = [dict(row) for row in conn.execute(
+                """SELECT e.nf,e.series,e.doc_date,e.center,CASE e.direction WHEN '1' THEN 'Entrada' WHEN '2' THEN 'Saída' ELSE e.direction END direcao,
+                COUNT(*) linhas,SUM(e.quantity) quantidade_sap FROM expected_movements e WHERE e.run_id=?""" + expected_where +
+                " GROUP BY e.nf,e.series,e.doc_date,e.center,e.direction ORDER BY e.doc_date DESC", [run_id, *expected_params],
+            )]
+            for row in rows:
+                row["quantidade_sap"] = round(row["quantidade_sap"] or 0, 3)
+        elif page == "movements":
+            rows = [dict(row) for row in conn.execute(
+                """SELECT nf,series,CASE lower(movement_type) WHEN 'entrada' THEN 'Entrada' WHEN 'saida' THEN 'Saída' ELSE movement_type END direcao,
+                movement_date,product,lot,quantity embalagens,volume volume_embalagem,ABS(quantity*volume) quantidade_total,unit,status,cnpj
+                FROM actual_movements WHERE run_id=? ORDER BY movement_date DESC""", (run_id,),
+            )]
+            center_map = _center_by_cnpj(conn, run_id)
+            for row in rows:
+                direction_code = _movement_direction(row["direcao"])
+                row["direcao"] = "Entrada" if direction_code == "1" else "Saída" if direction_code == "2" else row["direcao"]
+                row["centro"] = center_map.get(identifier(row.get("cnpj")), center_map.get("", ""))
+            if filters.get("allowed_centers") is not None:
+                allowed = {text(value) for value in filters.get("allowed_centers") or []}
+                rows = [row for row in rows if text(row.get("centro")) in allowed]
+            rows = [row for row in rows if _date_in_filters(row["movement_date"], filters)
+                    and _direction_in_filter(row["direcao"], filters)]
+        elif page == "analysis":
+            rows = [dict(row) for row in conn.execute(
+                """SELECT r.status,r.diagnosis,r.confidence,COUNT(*) ocorrencias FROM reconciliations r
+                JOIN expected_movements e ON e.id=r.expected_id WHERE r.run_id=?""" + expected_where +
+                " GROUP BY r.status,r.diagnosis,r.confidence ORDER BY ocorrencias DESC",
+                [run_id, *expected_params],
+            )]
+        elif page == "materials":
+            rows = [dict(row) for row in conn.execute(
+                "SELECT e.sap_material material_sap,e.material_key normalizado,COUNT(*) ocorrencias FROM expected_movements e WHERE e.run_id=?" +
+                expected_where + " GROUP BY e.sap_material,e.material_key ORDER BY ocorrencias DESC", [run_id, *expected_params],
+            )]
+        elif page == "lots":
+            rows = [dict(row) for row in conn.execute(
+                "SELECT e.sap_material material,e.lot lote_sap,e.manufacturer_lot lote_fabricante,COUNT(*) ocorrencias FROM expected_movements e WHERE e.run_id=?" +
+                expected_where + " GROUP BY e.sap_material,e.lot,e.manufacturer_lot ORDER BY ocorrencias DESC", [run_id, *expected_params],
+            )]
+        elif page == "units":
+            rows = [dict(row) for row in conn.execute(
+                "SELECT e.center centro,e.cnpj,COUNT(*) ocorrencias FROM expected_movements e WHERE e.run_id=?" + expected_where +
+                " GROUP BY e.center,e.cnpj ORDER BY ocorrencias DESC", [run_id, *expected_params],
+            )]
+        elif page == "movement_types":
+            rows = [dict(row) for row in conn.execute(
+                "SELECT e.direction codigo,CASE e.direction WHEN '1' THEN 'Entrada' WHEN '2' THEN 'Saída' ELSE e.direction END tipo,COUNT(*) ocorrencias FROM expected_movements e WHERE e.run_id=?" +
+                expected_where + " GROUP BY e.direction", [run_id, *expected_params],
+            )]
+        elif page == "units_measure":
+            measures = [dict(row) for row in conn.execute(
+                "SELECT unit,cnpj FROM actual_movements WHERE run_id=?", (run_id,),
+            )]
+            if filters.get("allowed_centers") is not None:
+                allowed = {text(value) for value in filters.get("allowed_centers") or []}
+                center_map = _center_by_cnpj(conn, run_id)
+                measures = [
+                    row for row in measures
+                    if text(center_map.get(identifier(row.get("cnpj")), center_map.get("", ""))) in allowed
+                ]
+            counts = defaultdict(int)
+            for row in measures:
+                counts[text(row.get("unit"))] += 1
+            rows = [
+                {"unidade": measure, "ocorrencias": count}
+                for measure, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+            ]
+        elif page == "history":
+            if filters.get("allowed_centers") is None:
+                rows = [dict(row) for row in conn.execute(
+                    "SELECT source,source_file,COUNT(*) linhas FROM source_records WHERE run_id=? GROUP BY source,source_file ORDER BY source", (run_id,),
+                )]
+            else:
+                rows = [dict(row) for row in conn.execute(
+                    """SELECT s.source,s.source_file,COUNT(*) linhas
+                       FROM source_records s
+                       JOIN expected_movements e ON e.source_record_id=s.id
+                       WHERE s.run_id=?""" + expected_where +
+                    " GROUP BY s.source,s.source_file ORDER BY s.source",
+                    [run_id, *expected_params],
+                )]
+        elif page == "logs":
+            # audit_log grows without bound: count, sort and slice in SQL
+            # instead of loading every row into memory.
+            log_where, log_params = "", []
+            if filters.get("actor_user_id") is not None:
+                log_where, log_params = " WHERE user_id=?", [int(filters["actor_user_id"])]
+            rows, pagination = _sql_page(
+                conn,
+                """SELECT id,user_email usuario,created_at data_hora,action acao,module modulo,
+                   entity_type entidade,entity_id identificador,result resultado,justification justificativa
+                   FROM audit_log""" + log_where,
+                "SELECT COUNT(*) FROM audit_log" + log_where,
+                log_params,
+                pagination_filters,
+                LOG_SORT_COLUMNS,
+                default_order="id DESC",
             )
-        ]
-        if configured:
-            rows.extend(configured)
-    else:
-        rows = [
-            {"indicador": "Documentos SAP distintos", "valor": data["total"]},
-            {"indicador": "Eficácia", "valor": f"{data['efficacy']}%"},
-            {"indicador": "Divergências", "valor": data["statuses"].get("DIVERGENTE", 0)},
-        ]
-    requested_status = key(filters.get("status"))
-    if requested_status and requested_status != "TODOS" and page not in {"pending", "regularization"}:
-        rows = [row for row in rows if key(row.get("status") or row.get("situacao")) == requested_status]
-    rows, pagination = _paginate_rows(rows, pagination_filters)
-    conn.close()
-    return {
-        "page": page, "rows": rows, "summary": summary,
-        "pagination": pagination, "filter_options": filter_options,
-    }
+            return {
+                "page": page, "rows": rows, "summary": summary,
+                "pagination": pagination, "filter_options": filter_options,
+            }
+        elif page == "rules":
+            rows = [
+                {"indicador": "Documento", "valor": "NF + série + produto + direção + data; centro quando disponível"},
+                {"indicador": "Lote", "valor": "Lote fabricante prioritário"},
+                {"indicador": "Quantidade", "valor": "SAP comparado ao valor absoluto de embalagens × volume SISDEV"},
+                {"indicador": "Receita", "valor": "Produto e quantidade, emissão em D ou D-1, preferência de RT"},
+                {"indicador": "Estoque", "valor": "Centro + produto + lote fabricante + unidade"},
+            ]
+            configured = [
+                {"indicador": row["source_value"], "valor": row["target_value"]}
+                for row in conn.execute(
+                    "SELECT source_value,target_value FROM reconciliation_mappings "
+                    "WHERE mapping_type='reconciliation_rule' AND status='ACTIVE' ORDER BY source_value"
+                )
+            ]
+            if configured:
+                rows.extend(configured)
+        else:
+            rows = [
+                {"indicador": "Documentos SAP distintos", "valor": data["total"]},
+                {"indicador": "Eficácia", "valor": f"{data['efficacy']}%"},
+                {"indicador": "Divergências", "valor": data["statuses"].get("DIVERGENTE", 0)},
+            ]
+        requested_status = key(filters.get("status"))
+        if requested_status and requested_status != "TODOS" and page not in {"pending", "regularization"}:
+            rows = [row for row in rows if key(row.get("status") or row.get("situacao")) == requested_status]
+        rows, pagination = _paginate_rows(rows, pagination_filters)
+        return {
+            "page": page, "rows": rows, "summary": summary,
+            "pagination": pagination, "filter_options": filter_options,
+        }
