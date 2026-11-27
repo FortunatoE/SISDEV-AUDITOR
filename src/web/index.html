@@ -103,7 +103,7 @@
 
     <section id="uploads-view" hidden class="panel upload-panel">
       <h2>Importar arquivos de dados</h2>
-      <p class="upload-intro">Envie e processe uma fonte por vez. O arquivo original fica no Blob e o andamento permanece disponível mesmo após atualizar a página.</p>
+      <p class="upload-intro">Arraste o arquivo de cada etapa (ou clique para escolher) e use “Enviar e processar”. O arquivo original fica privado no Blob e o andamento continua visível mesmo após atualizar a página. Quando todas as fontes estiverem concluídas, concilie no botão abaixo.</p>
       <div id="upload-list" class="upload-list"></div>
       <div class="upload-footer">
         <span id="upload-status" role="status" aria-live="polite">Aguardando arquivos.</span>
@@ -112,11 +112,7 @@
     </section>
 
     <section id="import-health-view" hidden class="import-health-view">
-      <div class="import-health-heading">
-        <div>
-          <h2>Central de saúde das importações</h2>
-          <p>Acompanhamento do ciclo atual, falhas, progresso e próxima ação por fonte.</p>
-        </div>
+      <div class="import-health-heading import-health-heading-actions">
         <div class="import-health-actions">
           <button id="open-uploads" type="button" class="secondary">Ir para importação</button>
           <button id="refresh-import-health" type="button">Atualizar status</button>

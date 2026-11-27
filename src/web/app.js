@@ -394,6 +394,7 @@ function renderJob(source) {
     message.textContent = 'Selecione e envie o arquivo desta etapa.';
     progressText.textContent = '';
     processButton.disabled = true;
+    processButton.hidden = true;
     processButton.textContent = 'Processar esta fonte';
     return;
   }
@@ -413,13 +414,14 @@ function renderJob(source) {
   // `run_id` identifies the shared data cycle and already exists immediately
   // after upload. Only a Workflow run means the source was actually started.
   const alreadyStarted = Boolean(job.workflow_run_id) && status === 'QUEUED';
+  processButton.hidden = false;
   processButton.disabled = status === 'PROCESSING' || alreadyStarted;
   processButton.textContent = status === 'FAILED'
     ? 'Tentar novamente'
     : SUCCESS_STATUSES.has(status)
       ? 'Reprocessar esta fonte'
       : alreadyStarted
-        ? 'Aguardando worker'
+        ? 'Aguardando processamento'
         : 'Processar esta fonte';
 }
 
@@ -777,9 +779,14 @@ function buildUploadArea() {
   const list = $('upload-list');
   list.replaceChildren();
   UPLOAD_SOURCES.forEach((source, index) => {
-    const input = create('input', { id: `file-${source.id}`, type: 'file', accept: source.accept.join(','), attrs: { 'aria-label': `Arquivo para ${source.title}` } });
-    const uploadButton = create('button', { type: 'button', text: 'Enviar arquivo', dataset: { upload: source.id } });
-    const processButton = create('button', { type: 'button', text: 'Processar esta fonte', dataset: { process: source.id } });
+    const input = create('input', { id: `file-${source.id}`, className: 'visually-hidden', type: 'file', accept: source.accept.join(','), attrs: { 'aria-label': `Arquivo para ${source.title}` } });
+    const dropText = create('span', { id: `drop-text-${source.id}`, className: 'drop-text', text: 'Arraste o arquivo aqui ou clique para escolher' });
+    const dropZone = create('label', { className: 'drop-zone', attrs: { for: `file-${source.id}` } }, [
+      create('span', { className: 'drop-icon', text: '⇪', attrs: { 'aria-hidden': 'true' } }), dropText,
+      create('small', { text: `${source.accept.join(' ou ')} · até 4 MB` }), input,
+    ]);
+    const uploadButton = create('button', { type: 'button', text: 'Enviar e processar', dataset: { upload: source.id } });
+    const processButton = create('button', { type: 'button', className: 'secondary', text: 'Processar esta fonte', dataset: { process: source.id } });
     const badge = create('span', { id: `badge-${source.id}`, className: 'job-badge empty', text: 'Aguardando arquivo' });
     const stateText = create('span', { id: `state-${source.id}`, className: 'file-state', text: 'Selecione e envie o arquivo desta etapa.' });
     const progress = create('progress', { id: `progress-${source.id}`, max: 100, value: 0, attrs: { 'aria-label': `Progresso de ${source.title}` } });
@@ -787,12 +794,35 @@ function buildUploadArea() {
     const card = create('article', { className: 'upload-card', dataset: { source: source.id } }, [
       create('div', { className: 'upload-card-title' }, [create('strong', { text: `Etapa ${index + 1}: ${source.title}` }), badge]),
       create('small', { className: 'source-detail', text: `${source.detail} Arquivo esperado: ${source.expected}` }),
-      input,
+      dropZone,
       create('div', { className: 'upload-actions' }, [uploadButton, processButton]),
       create('div', { className: 'job-state', attrs: { 'aria-live': 'polite' } }, [stateText, progress, progressText]),
     ]);
     list.append(card);
     uploadButton.addEventListener('click', () => uploadFile(source, uploadButton));
+    const showChosen = () => {
+      const file = input.files[0];
+      dropText.textContent = file ? `${file.name} · ${formatBytes(file.size)}` : 'Arraste o arquivo aqui ou clique para escolher';
+      dropZone.classList.toggle('has-file', Boolean(file));
+      const problem = file ? validateFile(source, file) : '';
+      $(`state-${source.id}`).textContent = problem || (file ? 'Arquivo pronto. Clique em “Enviar e processar”.' : $(`state-${source.id}`).textContent);
+    };
+    input.addEventListener('change', showChosen);
+    for (const type of ['dragenter', 'dragover']) {
+      dropZone.addEventListener(type, (event) => { event.preventDefault(); dropZone.classList.add('dragging'); });
+    }
+    for (const type of ['dragleave', 'drop']) {
+      dropZone.addEventListener(type, () => dropZone.classList.remove('dragging'));
+    }
+    dropZone.addEventListener('drop', (event) => {
+      event.preventDefault();
+      const file = event.dataTransfer?.files?.[0];
+      if (!file) return;
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      showChosen();
+    });
     processButton.addEventListener('click', () => processSource(source.id));
     renderJob(source.id);
   });
@@ -830,6 +860,9 @@ async function uploadFile(source, button) {
       total_rows: data.total_rows ?? 0, error_message: data.error_message || '',
     });
     if (data.duplicate_upload) $(`state-${source.id}`).textContent = data.message;
+    // Um clique: assim que o arquivo é aceito, inicia o processamento da fonte.
+    const job = state.jobs[source.id];
+    if (job?.status === 'QUEUED' && !job.workflow_run_id) await processSource(source.id);
   } catch (error) {
     $(`state-${source.id}`).textContent = error.message;
   } finally {
