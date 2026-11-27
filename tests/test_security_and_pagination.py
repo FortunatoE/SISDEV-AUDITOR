@@ -852,3 +852,59 @@ def test_audit_log_page_is_paginated_and_sorted_in_sql(secure_client):
 
     exported = engine.page_records_v2("logs", {"export": "1"})
     assert len(exported["rows"]) == 60
+
+
+def _seed_two_pending_items():
+    connection = database.connect()
+    run_id = connection.execute(
+        "INSERT INTO import_runs(status,summary_json) VALUES ('RUNNING','{}') RETURNING id"
+    ).fetchone()[0]
+    for nf in ("9001", "9002"):
+        connection.execute(
+            """INSERT INTO expected_movements(
+                   run_id,nf,series,direction,doc_date,sap_material,material_key,
+                   lot,manufacturer_lot,quantity,unit,center,cnpj,status
+               ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (run_id, nf, "1", "2", "2026-10-01", "PRODUTO", "PRODUTO", "L1", "F1",
+             10, "L", "1001", "CNPJ", "PENDENTE"),
+        )
+    connection.commit()
+    connection.close()
+    engine.reconcile_run(run_id, require_complete=False)
+    connection = database.connect()
+    ids = {
+        row["nf"]: row["id"]
+        for row in connection.execute(
+            "SELECT r.id,e.nf FROM reconciliations r JOIN expected_movements e ON e.id=r.expected_id"
+        )
+    }
+    connection.close()
+    return ids
+
+
+def test_pending_rows_show_last_treatment_and_open_filter(secure_client):
+    ids = _seed_two_pending_items()
+    connection = database.connect()
+    connection.execute(
+        "INSERT INTO action_history(reconciliation_id,action,user_name,reason) VALUES (?,?,?,?)",
+        (ids["9001"], "REGISTER_NOTE", "a@example.com", "Em análise — primeira nota"),
+    )
+    connection.execute(
+        "INSERT INTO action_history(reconciliation_id,action,user_name,reason) VALUES (?,?,?,?)",
+        (ids["9001"], "CONFIRM_REGULARIZED", "a@example.com", "Lançado no SISDEV — protocolo 1"),
+    )
+    connection.commit()
+    connection.close()
+
+    rows = {row["nf"]: row for row in engine.page_records_v2("pending", {"status": ""})["rows"]}
+    treated = rows["9001"]
+    assert treated["status"] == "TRATADO"
+    assert treated["tratamento_acao"] == "Regularização confirmada"
+    assert treated["tratamento_motivo"].startswith("Lançado no SISDEV")
+    assert treated["tratamento_por"] == "a@example.com"
+    assert "tratamento_acao" not in rows["9002"]
+
+    open_rows = engine.page_records_v2("pending", {"status": "ABERTAS"})["rows"]
+    assert [row["nf"] for row in open_rows] == ["9002"]
+    only_treated = engine.page_records_v2("pending", {"status": "TRATADO"})["rows"]
+    assert [row["nf"] for row in only_treated] == ["9001"]

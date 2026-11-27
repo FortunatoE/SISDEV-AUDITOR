@@ -38,6 +38,7 @@ BOA_ESPERANCA_CNPJ_ROOT = "01722958"
 
 SITUATION_DESCRIPTIONS = {
     "PENDENTE": "Aguardando regularização no SISDEV",
+    "TRATADO": "Regularização confirmada pelo usuário; aguarda a próxima conciliação",
     "REGULARIZADO": "Movimento conciliado",
     "SEM_RECEITA": "Receita agronômica não localizada em D ou D-1",
     "RECEITAS_MULTIPLAS": "Mais de uma receita compatível foi localizada",
@@ -56,6 +57,7 @@ SITUATION_DESCRIPTIONS = {
 }
 
 RECOMMENDED_ACTIONS = {
+    "TRATADO": "Importar as fontes atualizadas e conciliar para confirmar a regularização.",
     "SEM_RECEITA": "Localizar ou emitir a receita agronômica correspondente.",
     "RECEITAS_MULTIPLAS": "Verificar e selecionar a receita correta.",
     "SEM_SALDO": "Verificar movimentações anteriores do lote.",
@@ -1046,6 +1048,48 @@ def _sql_page(conn, select_sql, count_sql, params, filters, sort_columns, defaul
         "page": page, "per_page": per_page, "total": total, "total_pages": total_pages,
         "from": start + 1 if rows else 0, "to": start + len(rows),
     }
+
+
+# Situações que não exigem mais ação do auditor; o filtro "ABERTAS" as oculta.
+CLOSED_PENDING_STATUSES = {"REGULARIZADO", "TRATADO"}
+
+TREATMENT_ACTION_LABELS = {
+    "REGISTER_NOTE": "Observação",
+    "REQUEST_REVIEW": "Revisão solicitada",
+    "CONFIRM_REGULARIZED": "Regularização confirmada",
+}
+
+
+def _attach_last_treatment(conn, run_id, rows):
+    """Annotate pending rows with the most recent treatment of each item.
+
+    A confirmed regularization marks the row as ``TRATADO`` until the next
+    reconciliation proves it (or not) with fresh source data.
+    """
+
+    if not rows:
+        return rows
+    latest = {}
+    for entry in conn.execute(
+        """SELECT h.reconciliation_id,h.action,h.user_name,h.reason,h.created_at
+           FROM action_history h JOIN reconciliations r ON r.id=h.reconciliation_id
+           WHERE r.run_id=? ORDER BY h.id""",
+        (run_id,),
+    ):
+        latest[entry["reconciliation_id"]] = entry
+    for row in rows:
+        entry = latest.get(row.get("reconciliation_id"))
+        if not entry:
+            continue
+        row["tratamento_acao"] = TREATMENT_ACTION_LABELS.get(entry["action"], entry["action"])
+        row["tratamento_por"] = entry["user_name"]
+        row["tratamento_em"] = _json_value(entry["created_at"])
+        row["tratamento_motivo"] = entry["reason"]
+        if entry["action"] == "CONFIRM_REGULARIZED" and row.get("status") != "REGULARIZADO":
+            row["status"] = "TRATADO"
+            row["situacao_descricao"] = SITUATION_DESCRIPTIONS["TRATADO"]
+            row["acao_recomendada"] = RECOMMENDED_ACTIONS["TRATADO"]
+    return rows
 
 
 def _operational_status(status, diagnosis):
@@ -2473,6 +2517,7 @@ def page_records_v2(page, filters=None):
                     if operational == "REGULARIZADO" and key(row.get("confidence")) == "ALTA"
                     else "REVISAO_HUMANA"
                 )
+            _attach_last_treatment(conn, run_id, rows)
             requested_status = key(filters.get("status"))
             detailed_statuses = {
                 "SEM_RECEITA", "RECEITAS_MULTIPLAS", "SEM_SALDO", "SALDO_PARCIAL",
@@ -2500,7 +2545,9 @@ def page_records_v2(page, filters=None):
                         row["status"] = situation
                         row["situacao_descricao"] = SITUATION_DESCRIPTIONS.get(situation, situation)
                         row["acao_recomendada"] = RECOMMENDED_ACTIONS.get(situation, "Revisar a conciliação.")
-            if requested_status and requested_status != "TODOS":
+            if requested_status == "ABERTAS":
+                rows = [row for row in rows if key(row.get("status")) not in CLOSED_PENDING_STATUSES]
+            elif requested_status and requested_status != "TODOS":
                 rows = [row for row in rows if key(row.get("status")) == requested_status]
         elif page == "regularization":
             rows = _regularization_queue_rows(conn, run_id, filters.get("preferred_rt") or preferred_rt(conn), filters)
