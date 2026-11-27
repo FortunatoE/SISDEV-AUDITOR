@@ -19,7 +19,7 @@ const UPLOAD_SOURCES = [
 ];
 
 const PAGE_CONFIG = {
-  pending: { title: 'Pendências', description: 'Análise lote a lote dos documentos que exigem conferência.', empty: 'Nenhuma pendência encontrada.', columns: ['status', 'situacao_descricao', 'acao_recomendada', 'diagnosis', 'confidence', 'classificacao_automacao', 'nf', 'series', 'doc_date', 'center', 'direcao', 'sap_material', 'lote_sap', 'lote_fabricante', 'quantidade_sap', 'unidade_sap', 'produto_sisdev', 'lote_sisdev', 'quantidade_sisdev'] },
+  pending: { title: 'Pendências', description: 'Análise lote a lote dos documentos que exigem conferência.', empty: 'Nenhuma pendência encontrada.', hidden: ['situacao_descricao', 'classificacao_automacao'], columns: ['status', 'diagnosis', 'acao_recomendada', 'confidence', 'nf', 'series', 'doc_date', 'center', 'direcao', 'sap_material', 'lote_sap', 'lote_fabricante', 'quantidade_sap', 'unidade_sap', 'produto_sisdev', 'lote_sisdev', 'quantidade_sisdev'] },
   regularization: { title: 'Regularizar SISDEV', description: 'Fila inteligente por nota fiscal: resumo primeiro e rastreabilidade sob demanda.', empty: 'Nenhuma nota fiscal para regularizar.', columns: ['prioridade', 'situacao', 'diagnostico_situacao', 'status_saldo', 'acao_recomendada', 'numero_nfe', 'serie', 'data_documento', 'cnpj', 'produto', 'volume_embalagem', 'quantidade_embalagem', 'itens_resumo', '__detail'] },
   analysis: { title: 'Análises', description: 'Resumo das ocorrências por status, diagnóstico e confiança.', empty: 'Nenhuma análise disponível.', columns: ['status', 'diagnosis', 'confidence', 'ocorrencias'] },
   invoices: { title: 'Notas Fiscais', description: 'Notas fiscais SAP consolidadas por documento, centro e direção.', empty: 'Nenhuma nota fiscal encontrada.', columns: ['nf', 'series', 'doc_date', 'center', 'direcao', 'linhas', 'quantidade_sap'] },
@@ -61,6 +61,38 @@ const LABELS = {
   compatibilidade: 'Compatibilidade', tratamento_status: 'Tratamento',
   emitente: 'Emitente', tipo_entrada: 'Tipo de entrada',
 };
+
+// Códigos internos devolvidos pela API e o rótulo exibido na interface.
+// O valor original continua sendo usado para cores, filtros e exportações.
+const VALUE_LABELS = {
+  CORRETO: 'Correto', PENDENTE: 'Pendente', DIVERGENTE: 'Divergente', REGULARIZADO: 'Regularizado',
+  NAO_LANCADO: 'Não lançado', EM_ANALISE: 'Em análise', TRATADO: 'Tratado', OK: 'OK', ERRO_CONCILIACAO: 'Erro na conciliação',
+  ALTA: 'Alta', MEDIA: 'Média', BAIXA: 'Baixa', ENTRADA: 'Entrada', SAIDA: 'Saída',
+  CANDIDATO_AUTOMACAO: 'Candidato à automação', REVISAO_HUMANA: 'Revisão humana',
+  SEM_SALDO: 'Sem saldo', SALDO_PARCIAL: 'Saldo parcial', SEM_RECEITA: 'Sem receita',
+  RECEITAS_MULTIPLAS: 'Receitas múltiplas', MATERIAL_NAO_MAPEADO: 'Material não mapeado',
+  LOTE_NAO_MAPEADO: 'Lote não mapeado', PENDENTE_ESTORNO: 'Pendente de estorno',
+  MOVIMENTACAO_NAO_LOCALIZADA: 'Movimentação não localizada', ENTRADA_FORNECEDOR: 'Entrada de fornecedor',
+  TRANSFERENCIA_RETORNO: 'Transferência de retorno', ESTORNO_PARCIAL: 'Estorno parcial',
+  ESTORNO_COMPLETO: 'Estorno completo', DUPLICIDADE_EXPORTACAO: 'Duplicidade na exportação',
+  SEM_ORIGEM_SAP: 'Sem origem SAP', NAO_APLICAVEL: 'Não aplicável', NAO_INFORMADO: 'Não informado',
+  PENDENTE_QUANTIDADE: 'Pendente de quantidade', PENDENTE_DADOS: 'Pendente de dados',
+  LANCADO_MANUALMENTE: 'Lançado manualmente', LANCADO_AUTOMATICAMENTE: 'Lançado automaticamente',
+  DOCUMENTO_PENDENTE: 'Documento pendente', DIVERGENCIA_LOTE: 'Divergência de lote',
+  DIVERGENCIA_LOTE_FABRICANTE: 'Divergência de lote fabricante', DIVERGENCIA_QUANTIDADE: 'Divergência de quantidade',
+  DIVERGENCIA_UNIDADE: 'Divergência de unidade', DIVERGENCIA_MATERIAL: 'Divergência de material',
+  DIVERGENCIA_DIRECAO: 'Divergência de direção', DIVERGENCIA_DATA: 'Divergência de data',
+  DIVERGENCIA_CENTRO: 'Divergência de centro',
+};
+
+// Colunas cujos valores são códigos e devem ser traduzidos para exibição.
+const CODE_COLUMNS = new Set([
+  'status', 'situacao', 'confidence', 'prioridade', 'classificacao_automacao', 'status_operacional',
+  'status_conciliacao', 'status_lancamento_sap', 'tratamento_status', 'compatibilidade', 'tipo_entrada',
+]);
+
+// Identificadores que nunca devem quebrar no meio (ex.: "40 / 119").
+const NOWRAP_COLUMNS = new Set(['nf', 'numero_nfe', 'series', 'serie', 'center', 'centro', 'cnpj']);
 
 const state = {
   current: 'dashboard',
@@ -131,6 +163,18 @@ function formatLabel(value) {
   const key = String(value ?? '');
   if (LABELS[key]) return LABELS[key];
   return key.replaceAll('_', ' ').replace(/(^|\s)\S/g, (char) => char.toUpperCase());
+}
+
+function codeLabel(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '—';
+  const code = raw.toUpperCase();
+  if (VALUE_LABELS[code]) return VALUE_LABELS[code];
+  if (/^[A-Z0-9]+(_[A-Z0-9]+)+$/.test(raw)) {
+    const words = raw.toLowerCase().replaceAll('_', ' ');
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+  return raw;
 }
 
 function safeText(value) {
@@ -688,7 +732,7 @@ function renderLotTrace(data) {
         create('td', { className: signed > 0 ? 'signed-positive' : signed < 0 ? 'signed-negative' : '', text: quantityText }),
         create('td', { text: `${formatNumber(event.sap_running_balance)} ${event.balance_unit || ''}` }),
         create('td', { text: `${formatNumber(event.sisdev_running_balance)} ${event.balance_unit || ''}` }),
-        create('td', {}, create('span', { className: `tag ${recordStatusClass(event.status)}`.trim(), text: event.status || '—' })),
+        create('td', {}, create('span', { className: `tag ${recordStatusClass(event.status)}`.trim(), text: codeLabel(event.status) })),
         create('td', { text: event.details || '—', title: event.details || '' }),
       ]));
     }
@@ -1069,18 +1113,33 @@ function renderCharts(data) {
   }
 }
 
-function renderDashboardRows(rows) {
+const DASHBOARD_PENDING_LIMIT = 10;
+
+function renderDashboardRows(allRows) {
   const body = $('table');
   body.replaceChildren();
+  const rows = allRows.slice(0, DASHBOARD_PENDING_LIMIT);
+  const more = $('dashboard-pending-more');
+  if (more) {
+    more.hidden = allRows.length <= DASHBOARD_PENDING_LIMIT;
+  }
   if (!rows.length) {
     const cell = create('td', { text: 'Sem pendências no filtro.', colSpan: 8 });
     body.append(create('tr', {}, cell));
     return;
   }
   for (const row of rows) {
-    const values = [row.nf, row.doc_date, row.center, row.sap_material, row.manufacturer_lot, row.quantity, row.actual_quantity];
-    const cells = values.map((value) => create('td', { text: safeText(value) }));
-    cells.push(create('td', {}, create('span', { className: `tag ${recordStatusClass(row.status)}`.trim(), text: formatLabel(row.status) })));
+    const quantity = (value) => (value === null || value === undefined || value === '' ? '—' : formatNumber(value));
+    const cells = [
+      create('td', { className: 'cell-nowrap', text: safeText(row.nf) }),
+      create('td', { className: 'cell-nowrap', text: displayValue('doc_date', row.doc_date) }),
+      create('td', { className: 'cell-nowrap', text: safeText(row.center) }),
+      create('td', { text: safeText(row.sap_material) }),
+      create('td', { text: safeText(row.manufacturer_lot) }),
+      create('td', { text: quantity(row.quantity) }),
+      create('td', { text: quantity(row.actual_quantity) }),
+      create('td', {}, create('span', { className: `tag ${recordStatusClass(row.status)}`.trim(), text: codeLabel(row.status) })),
+    ];
     body.append(create('tr', {}, cells));
   }
 }
@@ -1162,7 +1221,7 @@ function renderPageTable(page, data) {
     ? preferredColumns.filter((column) => column === '__detail' || rows.some((row) => Object.hasOwn(row, column)))
     : page === 'users'
       ? preferredColumns.filter((column) => column === '__user_actions' || rows.some((row) => Object.hasOwn(row, column)))
-      : orderedColumns(rows, preferredColumns);
+      : orderedColumns(rows, preferredColumns).filter((column) => !(config.hidden || []).includes(column));
   if (page === 'regularization') populateRegularizationLotOptions(data.filter_options?.product_lots || []);
   if (page === 'pending' && rows.some((row) => row.reconciliation_id)) columns.push('__actions');
   $('page-heading').textContent = config.title;
@@ -1225,7 +1284,13 @@ function renderPageTable(page, data) {
           });
           return create('td', {}, button);
         }
-        const text = displayValue(column, row[column]);
+        const text = CODE_COLUMNS.has(column) ? codeLabel(row[column]) : displayValue(column, row[column]);
+        if (column === 'confidence' && row.classificacao_automacao) {
+          return create('td', {}, [
+            create('span', { className: `tag ${recordStatusClass(row[column])}`.trim(), text }),
+            create('small', { className: 'cell-caption', text: codeLabel(row.classificacao_automacao) }),
+          ]);
+        }
         if (column === 'prioridade') {
           return create('td', {}, create('span', { className: `priority-badge priority-${String(row[column] || '').toLowerCase()}`, text }));
         }
@@ -1233,7 +1298,9 @@ function renderPageTable(page, data) {
           return create('td', { className: `regularization-explanation regularization-${column}`, title: text },
             create('div', { className: 'cell-clamp', text }));
         }
-        if (isStatusColumn(column)) return create('td', {}, create('span', { className: `tag ${recordStatusClass(text)}`.trim(), text }));
+        if (isStatusColumn(column)) return create('td', {}, create('span', { className: `tag ${recordStatusClass(row[column])}`.trim(), text }));
+        if (NOWRAP_COLUMNS.has(column)) return create('td', { className: 'cell-nowrap', text });
+        if (column === 'diagnosis' || column === 'acao_recomendada') return create('td', { className: 'cell-text', text });
         return create('td', { text, title: text.length > 80 ? text : '' });
       });
       const rowClass = page === 'regularization' ? `regularization-row priority-${String(row.prioridade || '').toLowerCase()}` : '';
@@ -1443,8 +1510,8 @@ function renderRegularizationDetail(detail) {
   const sections = [
     create('section', { className: 'detail-hero' }, [
       create('div', { className: 'detail-status-line' }, [
-        create('span', { className: `priority-badge priority-${String(document.prioridade || '').toLowerCase()}`, text: `Prioridade ${safeText(document.prioridade)}` }),
-        create('span', { className: `tag ${recordStatusClass(document.situacao)}`, text: safeText(document.situacao) }),
+        create('span', { className: `priority-badge priority-${String(document.prioridade || '').toLowerCase()}`, text: `Prioridade ${codeLabel(document.prioridade).toLowerCase()}` }),
+        create('span', { className: `tag ${recordStatusClass(document.situacao)}`, text: codeLabel(document.situacao) }),
       ]),
       create('p', { className: 'detail-diagnosis', text: document.diagnostico_situacao }),
       create('p', { className: 'detail-action', text: `Ação recomendada: ${safeText(document.acao_recomendada)}` }),
@@ -1728,7 +1795,7 @@ function configureFilters(page) {
       ? ['PENDENTE', 'EM_ANALISE', 'TRATADO', 'ENTRADA_FORNECEDOR', 'OK', 'SEM_RECEITA', 'RECEITAS_MULTIPLAS', 'SALDO_PARCIAL', 'SEM_SALDO', 'MATERIAL_NAO_MAPEADO', 'LOTE_NAO_MAPEADO', 'MOVIMENTACAO_NAO_LOCALIZADA', 'PENDENTE_ESTORNO', 'ESTORNO_PARCIAL', 'ESTORNO_COMPLETO', 'DIVERGENTE', 'ERRO_CONCILIACAO']
       : [];
   select.replaceChildren(new Option('Todos', ''));
-  for (const value of options) select.append(new Option(formatLabel(value), value));
+  for (const value of options) select.append(new Option(codeLabel(value), value));
   if (options.includes(selected)) select.value = selected;
 }
 
@@ -1902,7 +1969,7 @@ function installEvents() {
     $('regularization-detail-dialog').close();
   });
   $('regularization-detail-dialog').addEventListener('cancel', () => { state.detailSequence += 1; });
-  for (const link of document.querySelectorAll('nav a[data-page]')) {
+  for (const link of document.querySelectorAll('nav a[data-page], .panel-link[data-page]')) {
     link.addEventListener('click', (event) => {
       event.preventDefault();
       navigate(link.dataset.page);

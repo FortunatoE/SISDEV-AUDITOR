@@ -20,6 +20,7 @@
   </section>
   <aside>
     <div class="brand">
+      <span class="brand-logo" role="img" aria-label="Boa Esperança Agropecuária"></span>
       <section>
         <strong>SISDEV AUDITOR</strong>
         <small>Auditoria e Conciliação<br>SAP × SISDEV × AGROTIS</small>
@@ -57,7 +58,7 @@
       <a href="#storage_admin" data-page="storage_admin">▣ Armazenamento</a>
     </nav>
 
-    <footer>Fase C · Copiloto/Auditor<br><i></i> Automação monitorada</footer>
+    <footer><i></i> Revisão humana obrigatória<br>Nenhum lançamento automático</footer>
   </aside>
 
   <main>
@@ -244,7 +245,10 @@
 
       <section class="lower-grid">
         <article class="panel wide table-panel">
-          <h2>Pendências recentes</h2>
+          <div class="panel-heading-row">
+            <h2>Pendências recentes</h2>
+            <a id="dashboard-pending-more" class="panel-link" href="#pending" data-page="pending" hidden>Ver todas as pendências →</a>
+          </div>
           <div class="table-scroll">
             <table>
               <thead><tr><th>NF</th><th>Data</th><th>Centro</th><th>Material</th><th>Lote fabricante</th><th>Qtd. SAP</th><th>Qtd. SISDEV</th><th>Status</th></tr></thead>

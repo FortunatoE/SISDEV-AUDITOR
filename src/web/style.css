@@ -84,6 +84,14 @@ aside {
   border-bottom: 1px solid #1a3044;
 }
 
+.brand-logo {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  /* Mostra só o símbolo da folha: o texto azul do logo some no tema escuro. */
+  background: url('assets/logo-boa-esperanca.png') left center / auto 40px no-repeat;
+}
+.brand:has(.brand-logo) { gap: 10px; text-align: left; }
 .brand strong { font-size: 16px; }
 .brand small,
 header p,
@@ -201,6 +209,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .filters input,
 .filters select,
 .rt-control select,
+.queue-sort select,
 .login-card input,
 .user-form input,
 .user-form select {
@@ -390,7 +399,10 @@ th {
 }
 
 td { max-width: 360px; padding: 10px 6px; border-bottom: 1px solid #183144; overflow-wrap: anywhere; }
-.table-panel table { min-width: 920px; }
+.table-panel table { min-width: 700px; }
+.panel-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.panel-link { color: #5ed989; font-size: 12px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.panel-link:hover, .panel-link:focus-visible { text-decoration: underline; }
 .tag {
   display: inline-block;
   padding: 4px 7px;
@@ -404,6 +416,15 @@ td { max-width: 360px; padding: 10px 6px; border-bottom: 1px solid #183144; over
 .tag.warning { background: #8c6a12; }
 .tag.failed { background: #a23d40; }
 .tag.processing { background: #176da8; }
+td.cell-nowrap { white-space: nowrap; overflow-wrap: normal; }
+td.cell-text { min-width: 220px; line-height: 1.35; overflow-wrap: normal; }
+.cell-caption {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
 .stock p { padding-left: 10px; border-left: 3px solid #39c967; color: #b4c6d3; }
 
 .upload-panel { max-width: 1180px; }
@@ -541,9 +562,10 @@ td { max-width: 360px; padding: 10px 6px; border-bottom: 1px solid #183144; over
 .regularization-page .tag {
   max-width: 100%;
   padding: 3px 5px;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
   white-space: normal;
   font-size: 9px;
+  line-height: 1.25;
 }
 .detail-action-cell { white-space: nowrap; }
 .detail-button { padding: 7px 8px; background: #1974ad; color: #fff; font-size: 10px; white-space: nowrap; }
@@ -579,9 +601,9 @@ td { max-width: 360px; padding: 10px 6px; border-bottom: 1px solid #183144; over
   letter-spacing: .04em;
   white-space: nowrap;
 }
-.priority-alta { color: #ff9c9c; background: #5c242b; }
-.priority-media { color: #ffda82; background: #594412; }
-.priority-baixa { color: #a8edbe; background: #174e32; }
+.priority-badge.priority-alta { color: #ff9c9c; background: #5c242b; }
+.priority-badge.priority-media { color: #ffda82; background: #594412; }
+.priority-badge.priority-baixa { color: #a8edbe; background: #174e32; }
 .queue-sort { min-width: 145px; color: #aabcc9; font-size: 11px; }
 .queue-sort select { display: block; width: 100%; margin-top: 5px; }
 .user-action-cell { display: flex; gap: 6px; white-space: nowrap; }
