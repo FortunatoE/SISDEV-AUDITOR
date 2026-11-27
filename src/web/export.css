@@ -1,20 +1,12 @@
-.export-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.export-actions button {
-  padding: 8px 14px;
-  background: #1c6ca8;
-  color: #fff;
-}
-
+/* Impressão: só o conteúdo, em fundo branco. */
 @media print {
   aside,
-  header button,
+  main > header button,
   .filters,
-  .export-actions {
+  .filters-toggle,
+  .export-actions,
+  .page-actions,
+  .pagination {
     display: none !important;
   }
 
@@ -26,8 +18,10 @@
 
   body,
   .panel,
-  th {
-    background: #fff;
-    color: #111;
+  th,
+  td {
+    background: #fff !important;
+    color: #111 !important;
+    box-shadow: none !important;
   }
 }

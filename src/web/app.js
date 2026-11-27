@@ -19,7 +19,7 @@ const UPLOAD_SOURCES = [
 ];
 
 const PAGE_CONFIG = {
-  pending: { title: 'Pendências', description: 'Análise lote a lote dos documentos que exigem conferência.', empty: 'Nenhuma pendência encontrada.', only: true, columns: ['status', 'nf', 'doc_date', 'center', 'sap_material', 'lote_fabricante', 'quantidade_sap', 'quantidade_sisdev', 'diagnosis'], allColumns: ['status', 'diagnosis', 'acao_recomendada', 'confidence', 'nf', 'series', 'doc_date', 'center', 'direcao', 'sap_material', 'lote_sap', 'lote_fabricante', 'quantidade_sap', 'unidade_sap', 'produto_sisdev', 'lote_sisdev', 'quantidade_sisdev'] },
+  pending: { title: 'Pendências', description: 'Análise lote a lote dos documentos que exigem conferência.', empty: 'Nenhuma pendência encontrada.', only: true, columns: ['status', 'nf', 'doc_date', 'center', 'sap_material', 'diagnosis', 'lote_fabricante', 'quantidade_sap', 'quantidade_sisdev'], allColumns: ['status', 'diagnosis', 'acao_recomendada', 'confidence', 'nf', 'series', 'doc_date', 'center', 'direcao', 'sap_material', 'lote_sap', 'lote_fabricante', 'quantidade_sap', 'unidade_sap', 'produto_sisdev', 'lote_sisdev', 'quantidade_sisdev'] },
   regularization: { title: 'Regularizar SISDEV', description: 'Fila inteligente por nota fiscal: resumo primeiro e rastreabilidade sob demanda.', empty: 'Nenhuma nota fiscal para regularizar.', columns: ['prioridade', 'situacao', 'numero_nfe', 'data_documento', 'produto', 'diagnostico_situacao', 'acao_recomendada', '__detail'] },
   analysis: { title: 'Análises', description: 'Resumo das ocorrências por status, diagnóstico e confiança.', empty: 'Nenhuma análise disponível.', columns: ['status', 'diagnosis', 'confidence', 'ocorrencias'] },
   invoices: { title: 'Notas Fiscais', description: 'Notas fiscais SAP consolidadas por documento, centro e direção.', empty: 'Nenhuma nota fiscal encontrada.', columns: ['nf', 'series', 'doc_date', 'center', 'direcao', 'linhas', 'quantidade_sap'] },
@@ -39,10 +39,10 @@ const PAGE_CONFIG = {
 };
 
 const LABELS = {
-  diagnosis: 'Diagnóstico', confidence: 'Confiança', nf: 'NF', series: 'Série', doc_date: 'Data do documento',
+  diagnosis: 'Diagnóstico', confidence: 'Confiança', nf: 'NF', series: 'Série', doc_date: 'Data',
   center: 'Centro', direcao: 'Direção', sap_material: 'Material SAP', lote_sap: 'Lote SAP',
-  lote_fabricante: 'Lote fabricante', quantidade_sap: 'Quantidade SAP', unidade_sap: 'Unidade SAP',
-  produto_sisdev: 'Produto SISDEV', lote_sisdev: 'Lote SISDEV', quantidade_sisdev: 'Quantidade SISDEV',
+  lote_fabricante: 'Lote fabricante', quantidade_sap: 'Qtd. SAP', unidade_sap: 'Unidade SAP',
+  produto_sisdev: 'Produto SISDEV', lote_sisdev: 'Lote SISDEV', quantidade_sisdev: 'Qtd. SISDEV',
   diferenca_sisdev_menos_sap: 'Diferença', material_sap: 'Material SAP', normalizado: 'Normalizado',
   movement_date: 'Data do movimento', product: 'Produto', lot: 'Lote', unit: 'Unidade',
   source: 'Fonte', source_file: 'Arquivo', started_at: 'Início', finished_at: 'Término', summary_json: 'Resumo',
@@ -172,6 +172,39 @@ function formatLabel(value) {
 function openPendingWithStatus(status) {
   state.presetStatus = status;
   navigate('pending');
+}
+
+function svgIcon(name, className = '') {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', `nav-icon ${className}`.trim());
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(ns, 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+// Tema: segue o sistema por padrão; a escolha manual fica salva no navegador.
+const THEME_KEY = 'sisdev-theme';
+
+function currentTheme() {
+  const forced = document.documentElement.dataset.theme;
+  if (forced) return forced;
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function applyStoredTheme() {
+  try {
+    const stored = window.localStorage.getItem(THEME_KEY);
+    if (stored === 'light' || stored === 'dark') document.documentElement.dataset.theme = stored;
+  } catch { /* armazenamento indisponível: segue o sistema */ }
+}
+
+function toggleTheme() {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { window.localStorage.setItem(THEME_KEY, next); } catch { /* sem persistência */ }
 }
 
 function setMenuOpen(open) {
@@ -796,7 +829,7 @@ function buildUploadArea() {
     const input = create('input', { id: `file-${source.id}`, className: 'visually-hidden', type: 'file', accept: source.accept.join(','), attrs: { 'aria-label': `Arquivo para ${source.title}` } });
     const dropText = create('span', { id: `drop-text-${source.id}`, className: 'drop-text', text: 'Arraste o arquivo aqui ou clique para escolher' });
     const dropZone = create('label', { className: 'drop-zone', attrs: { for: `file-${source.id}` } }, [
-      create('span', { className: 'drop-icon', text: '⇪', attrs: { 'aria-hidden': 'true' } }), dropText,
+      svgIcon('upload', 'drop-icon'), dropText,
       create('small', { text: `${source.accept.join(' ou ')} · até 4 MB` }), input,
     ]);
     const uploadButton = create('button', { type: 'button', text: 'Enviar e processar', dataset: { upload: source.id } });
@@ -1125,10 +1158,10 @@ function resetDashboard() {
 
 function renderCharts(data) {
   const values = [
-    ['Corretos', statusCount(data, 'CORRETO'), '#42c96d', 'REGULARIZADO'],
-    ['Pendentes', statusCount(data, 'PENDENTE'), '#e2ab1d', 'PENDENTE'],
-    ['Divergentes', statusCount(data, 'DIVERGENTE'), '#e44e4a', 'DIVERGENTE'],
-    ['Não lançados', statusCount(data, 'NAO_LANCADO'), '#ac62d2', 'PENDENTE'],
+    ['Corretos', statusCount(data, 'CORRETO'), 'var(--chart-ok)', 'REGULARIZADO'],
+    ['Pendentes', statusCount(data, 'PENDENTE'), 'var(--chart-warn)', 'PENDENTE'],
+    ['Divergentes', statusCount(data, 'DIVERGENTE'), 'var(--chart-danger)', 'DIVERGENTE'],
+    ['Não lançados', statusCount(data, 'NAO_LANCADO'), 'var(--chart-purple)', 'PENDENTE'],
   ];
   const total = asNumber(data.total);
   const donut = $('donut');
@@ -1553,7 +1586,9 @@ function detailTable(rows, columns) {
   table.append(
     create('thead', {}, create('tr', {}, columns.map(([key, label]) => create('th', { text: label || formatLabel(key) })))),
     create('tbody', {}, (rows || []).length
-      ? rows.map((row) => create('tr', {}, columns.map(([key]) => create('td', { text: displayValue(key, row?.[key]) }))))
+      ? rows.map((row) => create('tr', {}, columns.map(([key]) => create('td', {
+        text: CODE_COLUMNS.has(key) || key === 'status_saldo_codigo' ? codeLabel(row?.[key]) : displayValue(key, row?.[key]),
+      }))))
       : create('tr', {}, create('td', { text: 'Nenhum dado relacionado.', colSpan: columns.length }))),
   );
   return create('div', { className: 'table-scroll' }, table);
@@ -1746,9 +1781,9 @@ function renderRegularizationDetail(detail) {
       detailGrid([
         ['Data', displayValue('data_documento', document.data_documento)], ['CNPJ', document.cnpj],
         ['Centro', document.centro], ['Direção', document.direcao], ['Itens/Lotes', document.itens_resumo],
-        ['Emitente', document.emitente], ['Tipo de entrada', document.tipo_entrada],
-        ['Status saldo', document.status_saldo], ['Status SAP', document.status_lancamento_sap],
-        ['Status operacional', document.status_operacional], ['Status conciliação', document.status_conciliacao],
+        ['Emitente', document.emitente], ['Tipo de entrada', codeLabel(document.tipo_entrada)],
+        ['Status saldo', document.status_saldo], ['Status SAP', codeLabel(document.status_lancamento_sap)],
+        ['Status operacional', codeLabel(document.status_operacional)], ['Status conciliação', codeLabel(document.status_conciliacao)],
       ]),
     ]),
     traceSection('Produtos e lotes', detailTable(detail.items, [
@@ -1850,8 +1885,8 @@ function renderPageSummary(page, summary) {
 
 function addExportButtons(container, page) {
   if (!['reports', 'regularization', 'pending'].includes(page)) return;
-  const csv = create('button', { type: 'button', text: 'Exportar CSV' });
-  const excel = create('button', { type: 'button', text: 'Exportar Excel' });
+  const csv = create('button', { type: 'button', className: 'secondary', text: 'Exportar CSV' });
+  const excel = create('button', { type: 'button', className: 'secondary', text: 'Exportar Excel' });
   csv.addEventListener('click', () => window.location.assign(`/api/export/csv/${page}?${qs()}`));
   excel.addEventListener('click', () => window.location.assign(`/api/export/xlsx/${page}?${qs()}`));
   container.append(create('div', { className: 'export-actions' }, [csv, excel]));
@@ -2180,6 +2215,7 @@ function installAuthEvents() {
     $('filters').classList.toggle('open', open);
     $('filters-toggle').setAttribute('aria-expanded', String(open));
   });
+  $('theme-toggle').addEventListener('click', toggleTheme);
   $('menu-toggle').addEventListener('click', () => setMenuOpen(!document.querySelector('aside').classList.contains('menu-open')));
   $('treatment-form').addEventListener('submit', submitTreatment);
   $('close-pending-detail').addEventListener('click', () => $('pending-detail-dialog').close());
@@ -2220,7 +2256,8 @@ function installAuthEvents() {
 async function refreshCurrentView() {
   const button = $('refresh-data');
   button.disabled = true;
-  button.textContent = 'Atualizando...';
+  const label = button.querySelector('span') || button;
+  label.textContent = 'Atualizando...';
   state.optionsLoaded = false;
   try {
     if (state.current === 'uploads') {
@@ -2236,7 +2273,7 @@ async function refreshCurrentView() {
     else await loadPage(state.current);
   } finally {
     button.disabled = false;
-    button.textContent = '↻ Atualizar dados';
+    label.textContent = 'Atualizar dados';
   }
 }
 
@@ -2284,4 +2321,5 @@ async function init() {
   await restoreAuth();
 }
 
+applyStoredTheme();
 init();
