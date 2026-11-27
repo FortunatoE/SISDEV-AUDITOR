@@ -83,6 +83,7 @@ const VALUE_LABELS = {
   DIVERGENCIA_UNIDADE: 'Divergência de unidade', DIVERGENCIA_MATERIAL: 'Divergência de material',
   DIVERGENCIA_DIRECAO: 'Divergência de direção', DIVERGENCIA_DATA: 'Divergência de data',
   DIVERGENCIA_CENTRO: 'Divergência de centro',
+  ADMINISTRADOR: 'Administrador', GESTOR: 'Gestor', AUDITOR: 'Auditor', OPERADOR: 'Operador', CONSULTA: 'Consulta',
 };
 
 // Colunas cujos valores são códigos e devem ser traduzidos para exibição.
@@ -165,6 +166,19 @@ function formatLabel(value) {
   const key = String(value ?? '');
   if (LABELS[key]) return LABELS[key];
   return key.replaceAll('_', ' ').replace(/(^|\s)\S/g, (char) => char.toUpperCase());
+}
+
+// Leva à lista de Pendências já filtrada (cards e legenda do dashboard).
+function openPendingWithStatus(status) {
+  state.presetStatus = status;
+  navigate('pending');
+}
+
+function setMenuOpen(open) {
+  const aside = document.querySelector('aside');
+  if (!aside) return;
+  aside.classList.toggle('menu-open', open);
+  $('menu-toggle')?.setAttribute('aria-expanded', String(open));
 }
 
 function formatDateTime(value) {
@@ -1111,10 +1125,10 @@ function resetDashboard() {
 
 function renderCharts(data) {
   const values = [
-    ['Corretos', statusCount(data, 'CORRETO'), '#42c96d'],
-    ['Pendentes', statusCount(data, 'PENDENTE'), '#e2ab1d'],
-    ['Divergentes', statusCount(data, 'DIVERGENTE'), '#e44e4a'],
-    ['Não lançados', statusCount(data, 'NAO_LANCADO'), '#ac62d2'],
+    ['Corretos', statusCount(data, 'CORRETO'), '#42c96d', 'REGULARIZADO'],
+    ['Pendentes', statusCount(data, 'PENDENTE'), '#e2ab1d', 'PENDENTE'],
+    ['Divergentes', statusCount(data, 'DIVERGENTE'), '#e44e4a', 'DIVERGENTE'],
+    ['Não lançados', statusCount(data, 'NAO_LANCADO'), '#ac62d2', 'PENDENTE'],
   ];
   const total = asNumber(data.total);
   const donut = $('donut');
@@ -1136,10 +1150,13 @@ function renderCharts(data) {
     donut.style.background = `conic-gradient(${gradient})`;
   }
 
-  for (const [name, value, color] of values) {
+  for (const [name, value, color, status] of values) {
     const bullet = create('b', { text: '●' });
     bullet.style.color = color;
-    legend.append(create('li', {}, [bullet, document.createTextNode(` ${name} (${formatNumber(value)})`)]));
+    const item = create('button', { type: 'button', className: 'legend-link', title: `Ver ${name.toLowerCase()} em Pendências` },
+      [bullet, document.createTextNode(` ${name} (${formatNumber(value)})`)]);
+    item.addEventListener('click', () => openPendingWithStatus(status));
+    legend.append(create('li', {}, item));
   }
 
   const grouped = new Map();
@@ -1976,7 +1993,18 @@ async function loadPage(page) {
 }
 
 function setActiveNavigation(page) {
-  for (const link of document.querySelectorAll('nav a[data-page]')) link.classList.toggle('active', link.dataset.page === page);
+  for (const link of document.querySelectorAll('nav a[data-page]')) {
+    const active = link.dataset.page === page;
+    link.classList.toggle('active', active);
+    if (active) {
+      link.setAttribute('aria-current', 'page');
+      const group = link.closest('details');
+      if (group) group.open = true;
+    } else {
+      link.removeAttribute('aria-current');
+    }
+  }
+  setMenuOpen(false);
 }
 
 function updateViewVisibility(page) {
@@ -1987,6 +2015,7 @@ function updateViewVisibility(page) {
   $('dashboard-view').hidden = page !== 'dashboard';
   $('page-view').hidden = ['dashboard', 'uploads', 'import_health', 'lot_trace', 'storage_admin'].includes(page);
   $('filters').hidden = ['uploads', 'import_health', 'lot_trace', 'storage_admin'].includes(page);
+  $('filters-toggle').hidden = $('filters').hidden;
   if (page !== 'import_health') window.clearTimeout(state.importHealthTimer);
   if (page !== 'storage_admin') window.clearTimeout(state.storageTimer);
   if (page !== 'dashboard') $('notice').hidden = true;
@@ -2077,7 +2106,11 @@ function applyAccess() {
     if (page === 'storage_admin') allowed = permissions.has('*') || permissions.has('manage_backup');
     link.hidden = !allowed;
   }
-  $('current-user').textContent = `${user.display_name} · ${formatLabel(user.profile)}`;
+  // Esconde grupos do menu sem nenhum item permitido para o perfil.
+  for (const group of document.querySelectorAll('.nav-group')) {
+    group.hidden = ![...group.querySelectorAll('a[data-page]')].some((link) => !link.hidden);
+  }
+  $('current-user').textContent = `${user.display_name} · ${codeLabel(user.profile)}`;
 }
 
 function showLogin(message = '') {
@@ -2137,6 +2170,17 @@ function installAuthEvents() {
     showLogin('Sessão encerrada com segurança.');
   });
   $('cancel-user').addEventListener('click', () => $('user-dialog').close());
+  for (const card of document.querySelectorAll('[data-goto-status]')) {
+    const go = () => openPendingWithStatus(card.dataset.gotoStatus);
+    card.addEventListener('click', go);
+    card.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); go(); } });
+  }
+  $('filters-toggle').addEventListener('click', () => {
+    const open = !$('filters').classList.contains('open');
+    $('filters').classList.toggle('open', open);
+    $('filters-toggle').setAttribute('aria-expanded', String(open));
+  });
+  $('menu-toggle').addEventListener('click', () => setMenuOpen(!document.querySelector('aside').classList.contains('menu-open')));
   $('treatment-form').addEventListener('submit', submitTreatment);
   $('close-pending-detail').addEventListener('click', () => $('pending-detail-dialog').close());
   $('pending-detail-dialog').addEventListener('click', (event) => {

@@ -65,6 +65,17 @@ Esta atualização está validada localmente e aguarda a aplicação da migraç�
 
 Validação local desta atualização: **76 testes automatizados aprovados**, validação sintática de Python e JavaScript, verificação do diff e leitura bem-sucedida das planilhas operacionais reais pelo novo validador de arquivos.
 
+### Atualização de usabilidade — 27 novembro de 2026
+
+- **Pendências:** tabela com as colunas essenciais, painel lateral com o detalhe completo e filtro padrão “Somente abertas”. O tratamento é registrado em um formulário próprio (observação, solicitação de revisão ou confirmação de regularização, com motivo padronizado e justificativa). O último tratamento aparece em cada linha, e itens com regularização confirmada ficam como **Tratado** até a próxima conciliação.
+- **Regularizar SISDEV:** fila com 8 colunas, sem rolagem lateral; clicar na linha abre a árvore de rastreabilidade.
+- **Importação:** arrastar e soltar por fonte e botão “Enviar e processar”, que envia e já inicia o processamento.
+- **Navegação:** menu agrupado (Trabalho, Importação, Dados, Configuração, Administração) com ícones; cards e legenda do dashboard levam à lista de Pendências filtrada; menu e filtros recolhíveis no celular.
+- **Leitura:** códigos internos exibidos em português, datas em dd/mm/aaaa e números sem quebra.
+- **Técnico:** conexões com o banco sempre fechadas, página de logs paginada no SQL, servidor legado removido e CI com ruff e pytest em Python 3.12 e 3.13.
+
+Nenhuma migração de banco é necessária para esta atualização.
+
 ### Atualizações operacionais recentes
 
 | Módulo | Atualização |

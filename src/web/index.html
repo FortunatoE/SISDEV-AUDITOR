@@ -8,6 +8,32 @@
   <link rel="stylesheet" href="export.css">
 </head>
 <body>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 12.5l3 3 5-6"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h14l-4-4M20 16H6l4 4"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></symbol>
+    <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+    <symbol id="i-report" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 16v-3M12 16V9M16 16v-5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="8" cy="8" r="1.5"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 10h4a1 1 0 0 1 1 1v10M2 21h20M8 8h3M8 12h3M8 16h3"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 7h4l10 10h4M17 21l4-4-4-4M3 17h4l3-3M14 10l3-3h4M17 3l4 4-4 4"/></symbol>
+    <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol>
+  </svg>
   <section id="login-view" class="login-view" aria-labelledby="login-title">
     <form id="login-form" class="login-card">
       <h1 id="login-title">SISDEV AUDITOR</h1>
@@ -25,37 +51,47 @@
         <strong>SISDEV AUDITOR</strong>
         <small>Auditoria e Conciliação<br>SAP × SISDEV × AGROTIS</small>
       </section>
+      <button id="menu-toggle" type="button" class="secondary menu-toggle" aria-expanded="false" aria-controls="main-nav"><svg class="nav-icon" aria-hidden="true"><use href="#i-menu"/></svg>Menu</button>
     </div>
 
-    <nav aria-label="Navegação principal">
-      <a class="active" href="#dashboard" data-page="dashboard">⌂ Dashboard</a>
-      <a href="#uploads" data-page="uploads">⇧ Importar arquivos</a>
-      <a href="#import_health" data-page="import_health">◌ Saúde das importações</a>
-      <a href="#pending" data-page="pending">◉ Pendências</a>
-      <a href="#regularization" data-page="regularization">✓ Regularizar SISDEV</a>
-      <a href="#analysis" data-page="analysis">▣ Análises</a>
-      <a href="#invoices" data-page="invoices">▤ Notas Fiscais</a>
-      <a href="#recipes" data-page="recipes">☷ Receitas</a>
-      <a href="#movements" data-page="movements">⇄ Movimentações</a>
-      <a href="#stocks" data-page="stocks">▣ Estoques</a>
-
-      <hr>
-      <label>CADASTROS / DIMENSÕES</label>
-      <a href="#materials" data-page="materials">◇ Materiais</a>
-      <a href="#lots" data-page="lots">◇ Lotes</a>
-      <a href="#lot_trace" data-page="lot_trace">⌁ Rastreabilidade de lote</a>
-      <a href="#units" data-page="units">♟ Unidades</a>
-      <a href="#movement_types" data-page="movement_types">⇆ Tipos de Movimento</a>
-      <a href="#units_measure" data-page="units_measure">▤ Unidades de Medida</a>
-      <a href="#rules" data-page="rules">⚙ Regras de Conciliação</a>
-
-      <hr>
-      <label>RELATÓRIOS</label>
-      <a href="#reports" data-page="reports">▤ Relatórios</a>
-      <a href="#history" data-page="history">▱ Histórico</a>
-      <a href="#logs" data-page="logs">▤ Logs</a>
-      <a href="#users" data-page="users">♟ Usuários</a>
-      <a href="#storage_admin" data-page="storage_admin">▣ Armazenamento</a>
+    <nav id="main-nav" aria-label="Navegação principal">
+      <details class="nav-group" open>
+        <summary>Trabalho</summary>
+        <a href="#dashboard" data-page="dashboard"><svg class="nav-icon" aria-hidden="true"><use href="#i-home"/></svg>Dashboard</a>
+        <a href="#pending" data-page="pending"><svg class="nav-icon" aria-hidden="true"><use href="#i-alert"/></svg>Pendências</a>
+        <a href="#regularization" data-page="regularization"><svg class="nav-icon" aria-hidden="true"><use href="#i-check"/></svg>Regularizar SISDEV</a>
+        <a href="#lot_trace" data-page="lot_trace"><svg class="nav-icon" aria-hidden="true"><use href="#i-route"/></svg>Rastreabilidade de lote</a>
+      </details>
+      <details class="nav-group" open>
+        <summary>Importação</summary>
+        <a href="#uploads" data-page="uploads"><svg class="nav-icon" aria-hidden="true"><use href="#i-upload"/></svg>Importar arquivos</a>
+        <a href="#import_health" data-page="import_health"><svg class="nav-icon" aria-hidden="true"><use href="#i-pulse"/></svg>Saúde das importações</a>
+      </details>
+      <details class="nav-group" open>
+        <summary>Dados</summary>
+        <a href="#invoices" data-page="invoices"><svg class="nav-icon" aria-hidden="true"><use href="#i-file"/></svg>Notas Fiscais</a>
+        <a href="#movements" data-page="movements"><svg class="nav-icon" aria-hidden="true"><use href="#i-swap"/></svg>Movimentações</a>
+        <a href="#stocks" data-page="stocks"><svg class="nav-icon" aria-hidden="true"><use href="#i-box"/></svg>Estoques</a>
+        <a href="#recipes" data-page="recipes"><svg class="nav-icon" aria-hidden="true"><use href="#i-clipboard"/></svg>Receitas</a>
+        <a href="#analysis" data-page="analysis"><svg class="nav-icon" aria-hidden="true"><use href="#i-chart"/></svg>Análises</a>
+        <a href="#reports" data-page="reports"><svg class="nav-icon" aria-hidden="true"><use href="#i-report"/></svg>Relatórios</a>
+        <a href="#history" data-page="history"><svg class="nav-icon" aria-hidden="true"><use href="#i-clock"/></svg>Histórico</a>
+      </details>
+      <details class="nav-group">
+        <summary>Configuração</summary>
+        <a href="#rules" data-page="rules"><svg class="nav-icon" aria-hidden="true"><use href="#i-sliders"/></svg>Regras de Conciliação</a>
+        <a href="#materials" data-page="materials"><svg class="nav-icon" aria-hidden="true"><use href="#i-tag"/></svg>Materiais</a>
+        <a href="#lots" data-page="lots"><svg class="nav-icon" aria-hidden="true"><use href="#i-layers"/></svg>Lotes</a>
+        <a href="#units" data-page="units"><svg class="nav-icon" aria-hidden="true"><use href="#i-building"/></svg>Unidades</a>
+        <a href="#movement_types" data-page="movement_types"><svg class="nav-icon" aria-hidden="true"><use href="#i-shuffle"/></svg>Tipos de Movimento</a>
+        <a href="#units_measure" data-page="units_measure"><svg class="nav-icon" aria-hidden="true"><use href="#i-ruler"/></svg>Unidades de Medida</a>
+      </details>
+      <details class="nav-group">
+        <summary>Administração</summary>
+        <a href="#users" data-page="users"><svg class="nav-icon" aria-hidden="true"><use href="#i-users"/></svg>Usuários</a>
+        <a href="#logs" data-page="logs"><svg class="nav-icon" aria-hidden="true"><use href="#i-list"/></svg>Logs</a>
+        <a href="#storage_admin" data-page="storage_admin"><svg class="nav-icon" aria-hidden="true"><use href="#i-database"/></svg>Armazenamento</a>
+      </details>
     </nav>
 
     <footer><i></i> Revisão humana obrigatória<br>Nenhum lançamento automático</footer>
@@ -74,6 +110,7 @@
       </div>
     </header>
 
+    <button id="filters-toggle" type="button" class="secondary filters-toggle" aria-expanded="false" aria-controls="filters"><svg class="nav-icon" aria-hidden="true"><use href="#i-filter"/></svg>Filtros</button>
     <section id="filters" class="filters" aria-label="Filtros">
       <label>Data inicial <input id="from" type="date"></label>
       <label>Data final <input id="to" type="date"></label>
@@ -208,11 +245,11 @@
 
     <div id="dashboard-view">
       <section class="metrics">
-        <article class="metric-documents"><span>▤</span><small>DOCUMENTOS ANALISADOS</small><strong id="total">—</strong><em>NF distintas do SAP</em></article>
-        <article class="metric-correct"><span class="green">✓</span><small>CORRETOS</small><strong id="correct">—</strong><em id="correctPct">—</em></article>
-        <article class="metric-pending"><span class="yellow">◷</span><small>PENDENTES</small><strong id="pending">—</strong><em>aguardam regra/mapeamento</em></article>
-        <article class="metric-divergent"><span class="red">!</span><small>DIVERGENTES</small><strong id="divergent">—</strong><em>lote ou quantidade</em></article>
-        <article class="metric-unposted"><span class="purple">×</span><small>NÃO LANÇADOS</small><strong id="unposted">—</strong><em>NF sem SISDEV</em></article>
+        <article class="metric-documents metric-link" data-goto-status="" role="link" tabindex="0" aria-label="Ver todas as pendências em Pendências"><span>▤</span><small>DOCUMENTOS ANALISADOS</small><strong id="total">—</strong><em>NF distintas do SAP</em></article>
+        <article class="metric-correct metric-link" data-goto-status="REGULARIZADO" role="link" tabindex="0" aria-label="Ver itens corretos em Pendências"><span class="green">✓</span><small>CORRETOS</small><strong id="correct">—</strong><em id="correctPct">—</em></article>
+        <article class="metric-pending metric-link" data-goto-status="PENDENTE" role="link" tabindex="0" aria-label="Ver pendentes em Pendências"><span class="yellow">◷</span><small>PENDENTES</small><strong id="pending">—</strong><em>aguardam regra/mapeamento</em></article>
+        <article class="metric-divergent metric-link" data-goto-status="DIVERGENTE" role="link" tabindex="0" aria-label="Ver divergentes em Pendências"><span class="red">!</span><small>DIVERGENTES</small><strong id="divergent">—</strong><em>lote ou quantidade</em></article>
+        <article class="metric-unposted metric-link" data-goto-status="PENDENTE" role="link" tabindex="0" aria-label="Ver não lançados em Pendências"><span class="purple">×</span><small>NÃO LANÇADOS</small><strong id="unposted">—</strong><em>NF sem SISDEV</em></article>
         <article class="eff">
           <small>ÍNDICE DE EFICÁCIA</small>
           <div class="gauge" id="efficacy-gauge"><strong id="efficacy">—</strong><i>Meta: 100%</i></div>
@@ -250,15 +287,6 @@
               <thead><tr><th>NF</th><th>Data</th><th>Centro</th><th>Material</th><th>Lote fabricante</th><th>Qtd. SAP</th><th>Qtd. SISDEV</th><th>Status</th></tr></thead>
               <tbody id="table"></tbody>
             </table>
-          </div>
-        </article>
-        <article class="panel">
-          <h2>Regra de estoque</h2>
-          <div class="stock">
-            <b>Centro</b>
-            <p>SAP × SISDEV por centro.</p>
-            <p>Diferença positiva: <strong>necessita saída</strong>.</p>
-            <p>Diferença negativa: <strong>necessita entrada</strong>.</p>
           </div>
         </article>
       </section>
