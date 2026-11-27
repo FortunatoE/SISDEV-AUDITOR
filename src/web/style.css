@@ -212,7 +212,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .queue-sort select,
 .login-card input,
 .user-form input,
-.user-form select {
+.user-form select,
+.user-form textarea {
   display: block;
   width: 100%;
   margin-top: 5px;
@@ -375,6 +376,43 @@ dialog::backdrop { background: #020912cc; }
 .user-form { display: grid; gap: 14px; }
 .user-form h2 { margin: 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.treatment-dialog { box-sizing: border-box; width: min(640px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto; }
+.treatment-form { gap: 12px; }
+.treatment-dialog header.treatment-header { display: block; padding: 0; border: 0; background: none; position: static; }
+.treatment-form .dialog-actions {
+  position: sticky;
+  bottom: -1px;
+  margin: 0 -2px;
+  padding: 12px 2px 2px;
+  background: linear-gradient(transparent, #0c2234 30%);
+}
+.treatment-header small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.treatment-header h2 { margin: 2px 0 0; }
+.treatment-context {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding: 12px;
+  border: 1px solid #294a62;
+  border-radius: 6px;
+  background: #0b2031;
+}
+.treatment-context .detail-field { display: grid; gap: 2px; min-width: 0; }
+.treatment-context .detail-field span { color: var(--muted); font-size: 10px; text-transform: uppercase; }
+.treatment-context .detail-field strong { font-size: 13px; overflow-wrap: anywhere; }
+.treatment-context .treatment-diagnosis { grid-column: 1 / -1; }
+.treatment-actions { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.treatment-actions legend { margin-bottom: 6px; color: #c5d7e4; }
+.user-form .treatment-actions .movement-option { display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; cursor: pointer; }
+.user-form .treatment-actions .movement-option input { width: auto; margin: 3px 0 0; }
+.treatment-actions .movement-option:has(input:checked) { border-color: #55dc82; background: #10301f; }
+.treatment-actions strong,
+.treatment-actions small { display: block; }
+.treatment-actions small { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.user-form textarea { resize: vertical; min-height: 96px; font: inherit; line-height: 1.4; }
+.treatment-count { justify-self: end; color: var(--muted); font-size: 10px; }
+button.treated { border-color: #2f8f55; color: #8fe0ab; }
+@media (max-width: 600px) { .treatment-context { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 table { width: 100%; border-collapse: collapse; font-size: 11px; }
 th {
   position: sticky;

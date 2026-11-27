@@ -302,6 +302,43 @@
     </form>
   </dialog>
 
+  <dialog id="treatment-dialog" class="treatment-dialog" aria-labelledby="treatment-dialog-title">
+    <form id="treatment-form" method="dialog" class="user-form treatment-form" novalidate>
+      <header class="treatment-header">
+        <small>Tratamento de pendência</small>
+        <h2 id="treatment-dialog-title">Registrar tratamento</h2>
+      </header>
+      <section id="treatment-context" class="treatment-context" aria-label="Resumo da pendência"></section>
+      <fieldset class="treatment-actions">
+        <legend>O que foi feito?</legend>
+        <label class="movement-option">
+          <input type="radio" name="treatment-action" value="REGISTER_NOTE" checked>
+          <span><strong>Registrar observação</strong><small>Anotar uma análise ou andamento sem mudar a situação.</small></span>
+        </label>
+        <label class="movement-option">
+          <input type="radio" name="treatment-action" value="REQUEST_REVIEW">
+          <span><strong>Solicitar revisão</strong><small>Encaminhar para gestor ou auditor conferir.</small></span>
+        </label>
+        <label class="movement-option">
+          <input type="radio" name="treatment-action" value="CONFIRM_REGULARIZED">
+          <span><strong>Confirmar regularização</strong><small>O lançamento ou ajuste já foi feito no sistema de origem.</small></span>
+        </label>
+      </fieldset>
+      <label>Motivo
+        <select id="treatment-reason" required></select>
+      </label>
+      <label>Justificativa
+        <textarea id="treatment-note" rows="4" maxlength="1800" required placeholder="Descreva o que foi verificado, com quem e qual o próximo passo."></textarea>
+        <small id="treatment-note-count" class="treatment-count">0 / 1800</small>
+      </label>
+      <p id="treatment-message" class="login-message" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="cancel-treatment" class="secondary">Cancelar</button>
+        <button id="submit-treatment" type="submit">Registrar tratamento</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="regularization-detail-dialog" class="detail-dialog">
     <div class="detail-dialog-shell">
       <header class="detail-dialog-header">

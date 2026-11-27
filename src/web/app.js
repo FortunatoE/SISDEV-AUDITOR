@@ -1223,7 +1223,8 @@ function renderPageTable(page, data) {
       ? preferredColumns.filter((column) => column === '__user_actions' || rows.some((row) => Object.hasOwn(row, column)))
       : orderedColumns(rows, preferredColumns).filter((column) => !(config.hidden || []).includes(column));
   if (page === 'regularization') populateRegularizationLotOptions(data.filter_options?.product_lots || []);
-  if (page === 'pending' && rows.some((row) => row.reconciliation_id)) columns.push('__actions');
+  // A ação de tratamento fica logo após o status, sem exigir rolagem lateral.
+  if (page === 'pending' && rows.some((row) => row.reconciliation_id)) columns.splice(Math.min(1, columns.length), 0, '__actions');
   $('page-heading').textContent = config.title;
   $('page-description').textContent = config.description;
   $('page-view').classList.toggle('regularization-page', page === 'regularization');
@@ -1264,25 +1265,8 @@ function renderPageTable(page, data) {
         }
         if (column === '__actions') {
           const button = create('button', { type: 'button', className: 'secondary', text: 'Registrar' });
-          button.addEventListener('click', async () => {
-            const reason = window.prompt('Descreva o tratamento ou a justificativa:');
-            if (!reason?.trim()) return;
-            button.disabled = true;
-            try {
-              await requestJson(`/api/pending/${row.reconciliation_id}/actions`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'REGISTER_NOTE', reason: reason.trim() }),
-              }, 20_000);
-              $('notice').hidden = false;
-              $('notice').textContent = 'Tratamento registrado na trilha de auditoria.';
-            } catch (error) {
-              $('notice').hidden = false;
-              $('notice').textContent = error.message;
-            } finally {
-              button.disabled = false;
-            }
-          });
-          return create('td', {}, button);
+          button.addEventListener('click', () => openTreatmentDialog(row, button));
+          return create('td', { className: 'cell-nowrap' }, button);
         }
         const text = CODE_COLUMNS.has(column) ? codeLabel(row[column]) : displayValue(column, row[column]);
         if (column === 'confidence' && row.classificacao_automacao) {
@@ -1310,6 +1294,120 @@ function renderPageTable(page, data) {
   renderPageSummary(page, data.summary);
   renderPageActions(page);
   renderPagination(page, data.pagination);
+}
+
+// Motivos padronizados por tipo de tratamento. O texto escolhido é gravado
+// junto da justificativa, o que facilita filtrar a trilha de auditoria.
+const TREATMENT_REASONS = {
+  REGISTER_NOTE: [
+    'Em análise pela equipe',
+    'Aguardando documento ou receita',
+    'Aguardando retorno do fornecedor',
+    'Aguardando ajuste no SAP',
+    'Outro',
+  ],
+  REQUEST_REVIEW: [
+    'Divergência sem causa identificada',
+    'Possível erro de cadastro (material ou lote)',
+    'Quantidade divergente a confirmar',
+    'Necessita aprovação do gestor',
+    'Outro',
+  ],
+  CONFIRM_REGULARIZED: [
+    'Lançamento realizado no SISDEV',
+    'Estorno registrado no SISDEV',
+    'Ajuste realizado no SAP',
+    'Mapeamento de material ou lote corrigido',
+    'Outro',
+  ],
+};
+
+const TREATMENT_SUCCESS = {
+  REGISTER_NOTE: 'Observação registrada na trilha de auditoria.',
+  REQUEST_REVIEW: 'Revisão solicitada e registrada na trilha de auditoria.',
+  CONFIRM_REGULARIZED: 'Regularização confirmada e registrada na trilha de auditoria.',
+};
+
+const treatmentState = { row: null, button: null };
+
+function selectedTreatmentAction() {
+  return document.querySelector('input[name="treatment-action"]:checked')?.value || 'REGISTER_NOTE';
+}
+
+function fillTreatmentReasons() {
+  const select = $('treatment-reason');
+  select.replaceChildren(new Option('Selecione o motivo', ''));
+  for (const reason of TREATMENT_REASONS[selectedTreatmentAction()] || []) select.append(new Option(reason, reason));
+}
+
+function updateTreatmentCount() {
+  $('treatment-note-count').textContent = `${$('treatment-note').value.length} / 1800`;
+}
+
+function openTreatmentDialog(row, button) {
+  treatmentState.row = row;
+  treatmentState.button = button;
+  $('treatment-form').reset();
+  fillTreatmentReasons();
+  updateTreatmentCount();
+  $('treatment-message').textContent = '';
+  $('submit-treatment').disabled = false;
+  const quantity = (value) => (value === null || value === undefined || value === '' ? '—' : formatNumber(value));
+  const fields = [
+    ['NF / série', `${safeText(row.nf)} / ${safeText(row.series)}`],
+    ['Data', displayValue('doc_date', row.doc_date)],
+    ['Centro', safeText(row.center)],
+    ['Material', safeText(row.sap_material)],
+    ['Lote fabricante', safeText(row.lote_fabricante)],
+    ['Situação', codeLabel(row.status)],
+    ['Qtd. SAP', `${quantity(row.quantidade_sap)} ${row.unidade_sap || ''}`.trim()],
+    ['Qtd. SISDEV', quantity(row.quantidade_sisdev)],
+    ['Confiança', codeLabel(row.confidence)],
+  ];
+  const context = $('treatment-context');
+  context.replaceChildren(...fields.map(([label, value]) => create('div', { className: 'detail-field' }, [
+    create('span', { text: label }), create('strong', { text: value }),
+  ])));
+  if (row.diagnosis) {
+    context.append(create('div', { className: 'detail-field treatment-diagnosis' }, [
+      create('span', { text: 'Diagnóstico' }), create('strong', { text: safeText(row.diagnosis) }),
+    ]));
+  }
+  $('treatment-dialog-title').textContent = `Registrar tratamento · NF ${safeText(row.nf)}`;
+  $('treatment-dialog').showModal();
+  $('treatment-reason').focus();
+}
+
+async function submitTreatment(event) {
+  event.preventDefault();
+  const { row, button } = treatmentState;
+  if (!row) return;
+  const action = selectedTreatmentAction();
+  const reason = $('treatment-reason').value;
+  const note = $('treatment-note').value.trim();
+  const message = $('treatment-message');
+  if (!reason) { message.textContent = 'Selecione o motivo do tratamento.'; $('treatment-reason').focus(); return; }
+  if (note.length < 10) { message.textContent = 'Descreva a justificativa com pelo menos 10 caracteres.'; $('treatment-note').focus(); return; }
+  message.textContent = '';
+  $('submit-treatment').disabled = true;
+  try {
+    await requestJson(`/api/pending/${row.reconciliation_id}/actions`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, reason: `${reason} — ${note}` }),
+    }, 20_000);
+    $('treatment-dialog').close();
+    if (button) {
+      button.textContent = 'Registrado ✓';
+      button.classList.add('treated');
+      button.title = 'Já existe um tratamento registrado nesta sessão. Clique para registrar outro.';
+    }
+    $('notice').hidden = false;
+    $('notice').textContent = `NF ${safeText(row.nf)}: ${TREATMENT_SUCCESS[action]}`;
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    $('submit-treatment').disabled = false;
+  }
 }
 
 function detailGrid(fields) {
@@ -1915,6 +2013,13 @@ function installAuthEvents() {
     showLogin('Sessão encerrada com segurança.');
   });
   $('cancel-user').addEventListener('click', () => $('user-dialog').close());
+  $('treatment-form').addEventListener('submit', submitTreatment);
+  $('cancel-treatment').addEventListener('click', () => $('treatment-dialog').close());
+  $('treatment-note').addEventListener('input', () => { updateTreatmentCount(); $('treatment-message').textContent = ''; });
+  $('treatment-reason').addEventListener('change', () => { $('treatment-message').textContent = ''; });
+  for (const input of document.querySelectorAll('input[name="treatment-action"]')) {
+    input.addEventListener('change', fillTreatmentReasons);
+  }
   $('user-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const centers = $('user-centers').value.split(',').map((value) => value.trim()).filter(Boolean);
