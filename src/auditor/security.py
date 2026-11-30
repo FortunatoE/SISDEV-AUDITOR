@@ -55,6 +55,14 @@ PROFILE_MODULES: dict[str, set[str]] = {
 }
 
 
+class UserInputError(ValueError):
+    """Validation problem the user can fix; the API returns its message as-is."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -89,7 +97,7 @@ def normalize_email(value: Any) -> str:
 
 def hash_password(password: str) -> str:
     if len(password or "") < 10:
-        raise ValueError("A senha deve possuir ao menos 10 caracteres.")
+        raise UserInputError("A senha deve possuir ao menos 10 caracteres.")
     return generate_password_hash(password, method="scrypt")
 
 
@@ -109,16 +117,20 @@ def create_user(
         or len(normalized_email) > 254
         or any(character.isspace() for character in normalized_email)
     ):
-        raise ValueError("Informe um usuário ou e-mail válido.")
+        raise UserInputError("Informe um usuário ou e-mail válido.")
     if not text(display_name):
-        raise ValueError("Informe o nome do usuário.")
+        raise UserInputError("Informe o nome do usuário.")
     if len(text(display_name)) > 200:
-        raise ValueError("O nome do usuário excede o limite permitido.")
+        raise UserInputError("O nome do usuário excede o limite permitido.")
     if normalized_profile not in PROFILES:
-        raise ValueError("Perfil inválido.")
+        raise UserInputError("Perfil inválido.")
     password_hash = hash_password(password)
     connection = connect()
     try:
+        if connection.execute(
+            "SELECT id FROM app_users WHERE email=?", (normalized_email,)
+        ).fetchone():
+            raise UserInputError("Já existe um usuário com esse identificador.", status=409)
         row = connection.execute(
             """INSERT INTO app_users(email,display_name,password_hash,profile,active)
                VALUES (?,?,?,?,?) RETURNING *""",

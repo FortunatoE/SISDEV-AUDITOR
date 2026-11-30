@@ -908,3 +908,52 @@ def test_pending_rows_show_last_treatment_and_open_filter(secure_client):
     assert [row["nf"] for row in open_rows] == ["9002"]
     only_treated = engine.page_records_v2("pending", {"status": "TRATADO"})["rows"]
     assert [row["nf"] for row in only_treated] == ["9001"]
+
+
+def _admin_csrf(client):
+    create_user("admin@example.com", "Admin", "Senha-segura-123", "ADMINISTRADOR")
+    _login_response, csrf = _login(client, "admin@example.com", "Senha-segura-123")
+    return csrf
+
+
+def _new_user_payload(**overrides):
+    payload = {
+        "display_name": "Andrei", "email": "andrei.perissonotto", "profile": "GESTOR",
+        "active": True, "scopes": [], "password": "Senha12345",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_user_creation_survives_missing_rate_limit_table(secure_client):
+    csrf = _admin_csrf(secure_client)
+    connection = database.connect()
+    connection.execute("DROP TABLE api_rate_events")
+    connection.commit()
+    connection.close()
+    response = secure_client.post(
+        "/api/auth/users", headers={"X-CSRF-Token": csrf}, json=_new_user_payload(),
+    )
+    assert response.status_code == 201
+    assert response.get_json()["user"]["email"] == "andrei.perissonotto"
+
+
+def test_user_creation_reports_duplicate_and_validation_errors(secure_client):
+    csrf = _admin_csrf(secure_client)
+    headers = {"X-CSRF-Token": csrf}
+    assert secure_client.post("/api/auth/users", headers=headers, json=_new_user_payload()).status_code == 201
+
+    duplicate = secure_client.post("/api/auth/users", headers=headers, json=_new_user_payload())
+    assert duplicate.status_code == 409
+    assert "Já existe" in duplicate.get_json()["error"]
+
+    short = secure_client.post(
+        "/api/auth/users", headers=headers, json=_new_user_payload(email="outro", password="curta"),
+    )
+    assert short.status_code == 400
+    assert "10 caracteres" in short.get_json()["error"]
+
+
+def test_missing_table_error_message_points_to_pending_migration():
+    message = api._safe_error(RuntimeError('relation "api_rate_events" does not exist'))
+    assert "migração pendente" in message

@@ -53,6 +53,7 @@ from auditor.security import (
     public_user,
     record_audit,
     revoke_session,
+    UserInputError,
     scope_values,
     validate_session,
 )
@@ -456,12 +457,26 @@ def _enforce_api_rate_limit(endpoint: str) -> tuple[Any, int, dict[str, str]] | 
             (int(_current_user()["id"]), endpoint, _client_ip()),
         )
         connection.commit()
-    except Exception:
+    except Exception as error:
         connection.rollback()
+        if _is_missing_table_error(error):
+            # The limiter protects costly operations; it is not an access
+            # rule. A missing table means the migration was not applied, so
+            # log loudly and let authenticated, authorized requests proceed.
+            app.logger.error(
+                "Rate limit disabled: table api_rate_events is missing. "
+                "Apply sql/security_rate_limits.sql to the database."
+            )
+            return None
         raise
     finally:
         connection.close()
     return None
+
+
+def _is_missing_table_error(error: BaseException) -> bool:
+    text = str(error).lower()
+    return "no such table" in text or ("relation" in text and "does not exist" in text)
 
 
 @app.before_request
@@ -535,6 +550,11 @@ def _safe_error(error: BaseException) -> str:
         return "Não foi possível iniciar a fila agora. Tente novamente em instantes."
     if "blob" in lowered:
         return "Não foi possível acessar o armazenamento de arquivos."
+    if _is_missing_table_error(error):
+        return (
+            "A estrutura do banco está desatualizada: há uma migração pendente na pasta sql/. "
+            "Avise o administrador do sistema."
+        )
     if "database" in lowered or "postgres" in lowered or "psycopg" in lowered:
         return "Não foi possível acessar o banco Neon."
     if isinstance(error, ValueError) and any(text.startswith(prefix) for prefix in (
@@ -815,6 +835,14 @@ def http_error(error: HTTPException):
     if request.path.startswith("/api/"):
         return jsonify({"error": error.description}), error.code
     return error
+
+
+@app.errorhandler(UserInputError)
+def user_input_error(error: UserInputError):
+    # Mensagens de validação escritas para o usuário: devolvidas como estão.
+    if request.path.startswith("/api/"):
+        return jsonify({"error": str(error), "code": "INVALID_INPUT"}), error.status
+    raise error
 
 
 @app.errorhandler(Exception)
